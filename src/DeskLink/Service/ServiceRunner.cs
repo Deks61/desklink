@@ -52,9 +52,19 @@ internal sealed class ServiceRunner : IDisposable
         _tunnelLoopTask = Task.Run(() => TunnelAndTelegramLoopAsync(_cts.Token), _cts.Token);
     }
 
-    public void NotifySessionChanged()
+    public void NotifySessionChanged(uint eventType = 0)
     {
-        ServiceLog.Info("Console session change event received.");
+        string name = eventType switch
+        {
+            1 => "WTS_CONSOLE_CONNECT",
+            2 => "WTS_CONSOLE_DISCONNECT",
+            5 => "WTS_SESSION_LOGON",
+            6 => "WTS_SESSION_LOGOFF",
+            7 => "WTS_SESSION_LOCK",
+            8 => "WTS_SESSION_UNLOCK",
+            _ => $"event={eventType}"
+        };
+        ServiceLog.Info($"Console session change: {name} ({eventType}).");
         _desktopBridge.NotifySessionChanged();
     }
 

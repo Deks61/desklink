@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -127,6 +128,92 @@ public static class Win32Desktop
     [DllImport("sas.dll", SetLastError = true)]
     private static extern void SendSAS(bool asUser);
 
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool WTSQuerySessionInformationW(
+        IntPtr hServer,
+        uint sessionId,
+        int wtsInfoClass,
+        out IntPtr ppBuffer,
+        out uint pBytesReturned);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr pMemory);
+
+    public static bool IsConsoleSessionLocked()
+    {
+        uint sid = WTSGetActiveConsoleSessionId();
+        if (sid == 0xFFFFFFFF)
+            return true;
+
+        // 1. Pre-login / no logged-on user in active console session.
+        if (WTSQuerySessionInformationW(IntPtr.Zero, sid, 5 /* WTSUserName */, out IntPtr userBuf, out _))
+        {
+            try
+            {
+                string userName = Marshal.PtrToStringUni(userBuf) ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(userName))
+                    return true;
+            }
+            finally
+            {
+                WTSFreeMemory(userBuf);
+            }
+        }
+
+        // 2. WTSINFOEXW SessionFlags: 0 = WTS_SESSIONSTATE_LOCK, 1 = WTS_SESSIONSTATE_UNLOCK.
+        if (WTSQuerySessionInformationW(IntPtr.Zero, sid, 25 /* WTSSessionInfoEx */, out IntPtr infoBuf, out uint bytesReturned))
+        {
+            try
+            {
+                int sidOffset = IntPtr.Size == 8 ? 8 : 4;
+                int flagsOffset = IntPtr.Size == 8 ? 16 : 12;
+                if (bytesReturned >= flagsOffset + 4)
+                {
+                    int level = Marshal.ReadInt32(infoBuf, 0);
+                    uint infoSid = (uint)Marshal.ReadInt32(infoBuf, sidOffset);
+                    if (level == 1 && infoSid == sid)
+                    {
+                        int sessionFlags = Marshal.ReadInt32(infoBuf, flagsOffset);
+                        if (sessionFlags == 0)
+                            return true;
+                    }
+                }
+            }
+            finally
+            {
+                WTSFreeMemory(infoBuf);
+            }
+        }
+
+        // 3. Fallback: LogonUI.exe exists in the active console session while locked / signing in.
+        try
+        {
+            var procs = Process.GetProcessesByName("LogonUI");
+            try
+            {
+                foreach (var p in procs)
+                {
+                    if ((uint)p.SessionId == sid)
+                        return true;
+                }
+            }
+            finally
+            {
+                foreach (var p in procs)
+                    p.Dispose();
+            }
+        }
+        catch
+        {
+            // Ignore process enumeration failures.
+        }
+
+        return false;
+    }
+
     public static string GetInputDesktopName()
     {
         IntPtr hDesk = OpenInputDesktopSafe();
@@ -145,6 +232,9 @@ public static class Win32Desktop
 
     public static string GetNormalizedDesktopState()
     {
+        if (IsConsoleSessionLocked())
+            return "lockscreen";
+
         IntPtr hDesk = OpenInputDesktopSafe();
         if (hDesk == IntPtr.Zero)
         {

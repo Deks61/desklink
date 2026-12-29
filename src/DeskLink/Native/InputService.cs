@@ -224,7 +224,7 @@ public sealed class InputService
             {
                 ushort vk = ch;
                 ushort scan = (ushort)MapVirtualKeyW(vk, 0);
-                sent = SendInputs([
+                bool downOk = SendInputs([
                     new INPUT
                     {
                         Type = INPUT_KEYBOARD,
@@ -232,7 +232,10 @@ public sealed class InputService
                         {
                             Keyboard = new KEYBDINPUT { WVk = vk, WScan = scan, DwFlags = 0 }
                         }
-                    },
+                    }
+                ]);
+                Thread.Sleep(12);
+                bool upOk = SendInputs([
                     new INPUT
                     {
                         Type = INPUT_KEYBOARD,
@@ -242,13 +245,14 @@ public sealed class InputService
                         }
                     }
                 ]);
+                sent = downOk && upOk;
             }
             else
             {
-                sent = SendInputs([
-                    CreateUnicodeInput(ch, false),
-                    CreateUnicodeInput(ch, true)
-                ]);
+                bool downOk = SendInputs([CreateUnicodeInput(ch, false)]);
+                Thread.Sleep(12);
+                bool upOk = SendInputs([CreateUnicodeInput(ch, true)]);
+                sent = downOk && upOk;
             }
 
             if (!sent)
@@ -282,7 +286,8 @@ public sealed class InputService
         var wait = sleep ?? Thread.Sleep;
 
         string initialState = getDesktopState();
-        log?.Invoke($"Unlock requested: desktopBefore={initialState}, hasPwd={!string.IsNullOrEmpty(password)}, pwdLen={password?.Length ?? 0}, pressEnter={pressEnter}, useSas={useSas}");
+        if (log is not null)
+            log($"Unlock requested: desktopBefore={initialState}, inputDesktop={Win32Desktop.GetInputDesktopName()}, hasPwd={!string.IsNullOrEmpty(password)}, pwdLen={password?.Length ?? 0}, pressEnter={pressEnter}, useSas={useSas}");
 
         if (string.Equals(initialState, "default", StringComparison.OrdinalIgnoreCase))
         {
@@ -311,6 +316,8 @@ public sealed class InputService
 
         wait(1000);
         ensureDesktop?.Invoke();
+        if (log is not null)
+            log($"Unlock after wake: state={getDesktopState()}, inputDesktop={Win32Desktop.GetInputDesktopName()}");
 
         if (string.IsNullOrEmpty(password))
             return new UnlockResult(true, "woken", "Экран блокировки разбужен");

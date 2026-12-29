@@ -132,11 +132,17 @@ public partial class MainWindow : Window
     private void UpdateServiceUi()
     {
         bool isSvc = _controller.IsServiceMode;
+        bool outdated = isSvc && ServiceInstaller.IsInstalledBinaryOutdated();
         ServiceBadge.Visibility = isSvc ? Visibility.Visible : Visibility.Collapsed;
+        BtnServiceUpdate.Visibility = outdated ? Visibility.Visible : Visibility.Collapsed;
         if (isSvc)
         {
-            ServiceDot.Fill = (SolidColorBrush)FindResource("MintBrush");
-            TxtServiceStatus.Text = "Служба активна · работает до входа в Windows";
+            ServiceDot.Fill = outdated
+                ? (SolidColorBrush)FindResource("WarnBrush")
+                : (SolidColorBrush)FindResource("MintBrush");
+            TxtServiceStatus.Text = outdated
+                ? "Служба активна · доступно обновление бинарника"
+                : "Служба активна · работает до входа в Windows";
             BtnServiceToggle.Content = "Удалить службу";
             BtnServiceToggle.Style = (Style)FindResource("DangerButton");
         }
@@ -554,6 +560,34 @@ public partial class MainWindow : Window
         _controller.RevokeAllSessions();
         RegenerateQr(newToken: true, animate: true);
         ShowToast("Все доверенные устройства отозваны");
+    }
+
+    private async void BtnServiceUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        BtnServiceUpdate.IsEnabled = false;
+        BtnServiceToggle.IsEnabled = false;
+        try
+        {
+            string srcConfig = _controller.ConfigPath;
+            string sharedDir = _controller.GetConfigSnapshot().SharedDirectory;
+            var res = await Task.Run(() => ServiceInstaller.LaunchElevatedInstaller(install: true, srcConfig, sharedDir));
+            if (res.Ok)
+            {
+                await Task.Delay(500);
+                AttachController(new ServiceDeskLinkController());
+                ShowToast("Служба обновлена и перезапущена");
+            }
+            else
+            {
+                ShowToast(res.Message);
+            }
+        }
+        finally
+        {
+            BtnServiceUpdate.IsEnabled = true;
+            BtnServiceToggle.IsEnabled = true;
+            UpdateServiceUi();
+        }
     }
 
     private async void BtnServiceToggle_Click(object sender, RoutedEventArgs e)

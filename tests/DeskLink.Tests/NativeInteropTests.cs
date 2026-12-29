@@ -56,6 +56,8 @@ public sealed class NativeInteropTests
 
         string state = Win32Desktop.GetNormalizedDesktopState();
         Assert.Contains(state, new[] { "default", "lockscreen", "unknown" });
+        Assert.False(Win32Desktop.IsConsoleSessionLocked());
+        Assert.Equal("default", state);
         Assert.Equal("lockscreen", Win32Desktop.NormalizeDesktopState("Winlogon"));
         Assert.Equal("lockscreen", Win32Desktop.NormalizeDesktopState("Screen-saver"));
         Assert.Equal("default", Win32Desktop.NormalizeDesktopState("Default"));

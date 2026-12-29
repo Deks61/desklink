@@ -148,7 +148,7 @@ internal static class WindowsServiceHost
                 return 0;
 
             case SERVICE_CONTROL_SESSIONCHANGE:
-                _runner?.NotifySessionChanged();
+                _runner?.NotifySessionChanged(dwEventType);
                 return 0;
 
             case SERVICE_CONTROL_POWEREVENT:

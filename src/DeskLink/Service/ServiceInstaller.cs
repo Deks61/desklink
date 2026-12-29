@@ -129,6 +129,38 @@ public static class ServiceInstaller
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CloseServiceHandle(IntPtr hSCObject);
 
+    public static bool IsInstalledBinaryOutdated()
+    {
+        try
+        {
+            string? currentExe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe) || !File.Exists(InstallExePath))
+                return false;
+
+            if (string.Equals(Path.GetFullPath(currentExe), Path.GetFullPath(InstallExePath), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var curInfo = new FileInfo(currentExe);
+            var instInfo = new FileInfo(InstallExePath);
+            if (curInfo.Length != instInfo.Length)
+                return true;
+
+            if (Math.Abs((curInfo.LastWriteTimeUtc - instInfo.LastWriteTimeUtc).TotalSeconds) < 1)
+                return false;
+
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            using var s1 = File.OpenRead(currentExe);
+            using var s2 = File.OpenRead(InstallExePath);
+            byte[] h1 = sha.ComputeHash(s1);
+            byte[] h2 = sha.ComputeHash(s2);
+            return !h1.AsSpan().SequenceEqual(h2);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool IsServiceInstalled()
     {
         IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
