@@ -12,6 +12,8 @@ using DeskLink.Core;
 using DeskLink.Native;
 using DeskLink.Network;
 using DeskLink.Security;
+using DeskLink.Server;
+using DeskLink.Service;
 using WinForms = System.Windows.Forms;
 using MediaColor = System.Windows.Media.Color;
 
@@ -22,46 +24,35 @@ public partial class MainWindow : Window
     private const string PhoneIconData = "M7,2 H17 A2,2 0 0,1 19,4 V20 A2,2 0 0,1 17,22 H7 A2,2 0 0,1 5,20 V4 A2,2 0 0,1 7,2 Z M11,18 H13";
     private const string DesktopIconData = "M3,4 H21 V16 H3 Z M8,20 H16 M12,16 V20";
 
-    private readonly ConfigStore _configStore;
-    private readonly AuthService _authService;
-    private readonly TunnelManager _tunnelManager;
-    private readonly int _port;
+    private readonly Action<IDeskLinkController> _switchControllerCallback;
     private readonly DispatcherTimer _toastTimer;
+    private IDeskLinkController _controller;
 
     private string _currentToken = string.Empty;
     private bool _allowClose;
     private bool _updatingUi;
     private int _activeTab;
 
-    public MainWindow(ConfigStore configStore, AuthService authService, TunnelManager tunnelManager, int port)
+    public MainWindow(IDeskLinkController controller, Action<IDeskLinkController> switchControllerCallback)
     {
         InitializeComponent();
 
-        _configStore = configStore;
-        _authService = authService;
-        _tunnelManager = tunnelManager;
-        _port = port;
+        _controller = controller;
+        _switchControllerCallback = switchControllerCallback;
 
-        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.3) };
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
         _toastTimer.Tick += (_, _) => HideToast();
 
         SourceInitialized += (_, _) => WindowStyleHelper.ApplyWindows11Frame(this);
         Loaded += (_, _) => PlayFadeIn();
 
-        _updatingUi = true;
-        CmbTunnelProvider.SelectedIndex = _configStore.GetSnapshot().TunnelProvider == "cloudflared" ? 1 : 0;
-        TxtSharedDir.Text = _configStore.GetSnapshot().SharedDirectory;
-        TxtConfigPath.Text = $"Конфиг: {_configStore.ConfigPath}";
-        ChkAutoStart.IsChecked = AutoStartService.IsEnabled();
-        BtnFirewall.Content = $"Разрешить порт TCP {_port}";
-        _updatingUi = false;
+        _controller.StateChanged += OnControllerStateChanged;
 
-        _authService.StateChanged += OnAuthStateChanged;
-        _tunnelManager.StateChanged += OnTunnelStateChanged;
-
+        LoadSettingsFields();
         RefreshEndpoints();
         SyncAuthUi();
         UpdateTunnelControls();
+        UpdateServiceUi();
     }
 
     public void AllowClose() => _allowClose = true;
@@ -80,6 +71,7 @@ public partial class MainWindow : Window
             ChkAutoStart.IsChecked = AutoStartService.IsEnabled();
             SyncAuthUi();
             UpdateTunnelControls();
+            UpdateServiceUi();
         }
         finally
         {
@@ -110,10 +102,51 @@ public partial class MainWindow : Window
             return;
         }
 
-        _authService.StateChanged -= OnAuthStateChanged;
-        _tunnelManager.StateChanged -= OnTunnelStateChanged;
+        _controller.StateChanged -= OnControllerStateChanged;
         _toastTimer.Stop();
         base.OnClosing(e);
+    }
+
+    private void LoadSettingsFields()
+    {
+        _updatingUi = true;
+        try
+        {
+            var cfg = _controller.GetConfigSnapshot();
+            CmbTunnelProvider.SelectedIndex = cfg.TunnelProvider == "cloudflared" ? 1 : 0;
+            TxtSharedDir.Text = cfg.SharedDirectory;
+            TxtConfigPath.Text = $"Конфиг: {_controller.ConfigPath}";
+            ChkAutoStart.IsChecked = AutoStartService.IsEnabled();
+            BtnFirewall.Content = $"Разрешить порт TCP {_controller.Port}";
+            TxtTgToken.Text = cfg.TelegramBotToken;
+            TxtTgChatId.Text = cfg.TelegramChatId;
+            ChkTgNotify.IsChecked = cfg.TelegramNotifyOnStart;
+            ChkTgQuickLogin.IsChecked = cfg.TelegramIncludeQuickLogin;
+        }
+        finally
+        {
+            _updatingUi = false;
+        }
+    }
+
+    private void UpdateServiceUi()
+    {
+        bool isSvc = _controller.IsServiceMode;
+        ServiceBadge.Visibility = isSvc ? Visibility.Visible : Visibility.Collapsed;
+        if (isSvc)
+        {
+            ServiceDot.Fill = (SolidColorBrush)FindResource("MintBrush");
+            TxtServiceStatus.Text = "Служба активна · работает до входа в Windows";
+            BtnServiceToggle.Content = "Удалить службу";
+            BtnServiceToggle.Style = (Style)FindResource("DangerButton");
+        }
+        else
+        {
+            ServiceDot.Fill = new SolidColorBrush(MediaColor.FromRgb(75, 88, 112));
+            TxtServiceStatus.Text = "Обычный режим · работает после входа в Windows";
+            BtnServiceToggle.Content = "Установить службу";
+            BtnServiceToggle.Style = (Style)FindResource("PrimaryButton");
+        }
     }
 
     private void PlayFadeIn()
@@ -149,6 +182,8 @@ public partial class MainWindow : Window
 
         if (index == 1)
             RefreshDevicesList();
+        if (index == 2)
+            UpdateServiceUi();
     }
 
     private static void ShowPanel(UIElement panel, TranslateTransform shift, bool visible)
@@ -185,32 +220,29 @@ public partial class MainWindow : Window
         ToastShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(20, TimeSpan.FromMilliseconds(220)));
     }
 
-    private void OnAuthStateChanged()
+    private void OnControllerStateChanged()
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(SyncAuthUi);
+            Dispatcher.BeginInvoke(() =>
+            {
+                SyncAuthUi();
+                UpdateTunnelControls();
+                UpdateServiceUi();
+            });
             return;
         }
         SyncAuthUi();
-    }
-
-    private void OnTunnelStateChanged()
-    {
-        if (!Dispatcher.CheckAccess())
-        {
-            Dispatcher.BeginInvoke(UpdateTunnelControls);
-            return;
-        }
         UpdateTunnelControls();
+        UpdateServiceUi();
     }
 
     private void SyncAuthUi()
     {
-        bool paused = _authService.IsPaused;
-        var sessions = _authService.GetActiveSessions();
+        bool paused = _controller.IsPaused;
+        var sessions = _controller.GetActiveSessions();
 
-        TxtStatusBadge.Text = paused ? "Пауза" : $"Онлайн · :{_port}";
+        TxtStatusBadge.Text = paused ? "Пауза" : $"Онлайн · :{_controller.Port}";
         if (paused)
         {
             StatusPill.Background = new SolidColorBrush(MediaColor.FromRgb(42, 31, 14));
@@ -226,7 +258,7 @@ public partial class MainWindow : Window
             TxtStatusBadge.Foreground = (SolidColorBrush)FindResource("MintBrush");
         }
 
-        string pin = _authService.CurrentPin;
+        string pin = _controller.CurrentPin;
         TxtPin.Text = pin.Length == 6 ? $"{pin[..3]} {pin[3..]}" : pin;
 
         _updatingUi = true;
@@ -239,7 +271,7 @@ public partial class MainWindow : Window
 
     private void RefreshDevicesList(IReadOnlyList<DeviceSession>? preloaded = null)
     {
-        var sessions = preloaded ?? _authService.GetActiveSessions();
+        var sessions = preloaded ?? _controller.GetActiveSessions();
         var items = sessions.Select(s =>
         {
             bool isMobile = s.DeviceName.Contains("iPhone", StringComparison.OrdinalIgnoreCase)
@@ -268,13 +300,13 @@ public partial class MainWindow : Window
         bool cloudflareSelected = CmbTunnelProvider.SelectedIndex == 1;
         bool hasCloudflared = TunnelManager.FindCloudflaredExecutable() is not null;
 
-        switch (_tunnelManager.Status)
+        switch (_controller.TunnelStatus)
         {
             case TunnelStatus.Starting:
                 BtnTunnelToggle.Content = "Остановить";
                 BtnTunnelToggle.Style = (Style)FindResource("DangerButton");
                 TunnelDot.Fill = (SolidColorBrush)FindResource("WarnBrush");
-                TxtTunnelStatus.Text = $"Запуск {_tunnelManager.Provider}...";
+                TxtTunnelStatus.Text = $"Запуск {_controller.TunnelProvider}...";
                 TxtTunnelStatus.Foreground = (SolidColorBrush)FindResource("WarnBrush");
                 BtnDownloadCloudflared.Visibility = Visibility.Collapsed;
                 break;
@@ -283,17 +315,17 @@ public partial class MainWindow : Window
                 BtnTunnelToggle.Content = "Остановить";
                 BtnTunnelToggle.Style = (Style)FindResource("DangerButton");
                 TunnelDot.Fill = (SolidColorBrush)FindResource("MintBrush");
-                TxtTunnelStatus.Text = _tunnelManager.PublicUrl ?? "Туннель активен";
+                TxtTunnelStatus.Text = _controller.PublicUrl ?? "Туннель активен";
                 TxtTunnelStatus.Foreground = (SolidColorBrush)FindResource("MintBrush");
                 BtnDownloadCloudflared.Visibility = Visibility.Collapsed;
-                RegenerateQr(newToken: false, animate: true);
+                RegenerateQr(newToken: false, animate: false);
                 break;
 
             case TunnelStatus.Error:
                 BtnTunnelToggle.Content = "Включить";
                 BtnTunnelToggle.Style = (Style)FindResource("PrimaryButton");
                 TunnelDot.Fill = (SolidColorBrush)FindResource("DangerBrush");
-                TxtTunnelStatus.Text = _tunnelManager.LastError ?? "Ошибка туннеля";
+                TxtTunnelStatus.Text = _controller.TunnelError ?? "Ошибка туннеля";
                 TxtTunnelStatus.Foreground = (SolidColorBrush)FindResource("DangerBrush");
                 BtnDownloadCloudflared.Visibility = cloudflareSelected && !hasCloudflared ? Visibility.Visible : Visibility.Collapsed;
                 break;
@@ -317,15 +349,15 @@ public partial class MainWindow : Window
         _updatingUi = true;
         try
         {
-            var cfg = _configStore.GetSnapshot();
-            var endpoints = NetworkDiscovery.GetEndpoints(_port, cfg.CustomExternalUrl);
+            var cfg = _controller.GetConfigSnapshot();
+            var endpoints = NetworkDiscovery.GetEndpoints(_controller.Port, cfg.CustomExternalUrl);
             CmbEndpoints.Items.Clear();
             foreach (var ep in endpoints)
                 CmbEndpoints.Items.Add(new EndpointItem(ep));
 
             if (CmbEndpoints.Items.Count == 0)
             {
-                var fallback = new NetworkEndpoint("lan", $"Локально (127.0.0.1:{_port})", "127.0.0.1", $"http://127.0.0.1:{_port}");
+                var fallback = new NetworkEndpoint("lan", $"Локально (127.0.0.1:{_controller.Port})", "127.0.0.1", $"http://127.0.0.1:{_controller.Port}");
                 CmbEndpoints.Items.Add(new EndpointItem(fallback));
             }
             CmbEndpoints.SelectedIndex = 0;
@@ -340,11 +372,11 @@ public partial class MainWindow : Window
     private void RegenerateQr(bool newToken, bool animate)
     {
         if (newToken || string.IsNullOrEmpty(_currentToken))
-            _currentToken = _authService.GeneratePairingToken();
+            _currentToken = _controller.GeneratePairingToken();
 
-        string baseUrl = _tunnelManager.Status == TunnelStatus.Running && !string.IsNullOrEmpty(_tunnelManager.PublicUrl)
-            ? _tunnelManager.PublicUrl!
-            : (CmbEndpoints.SelectedItem as EndpointItem)?.Endpoint.Url ?? $"http://127.0.0.1:{_port}";
+        string baseUrl = _controller.TunnelStatus == TunnelStatus.Running && !string.IsNullOrEmpty(_controller.PublicUrl)
+            ? _controller.PublicUrl!
+            : (CmbEndpoints.SelectedItem as EndpointItem)?.Endpoint.Url ?? $"http://127.0.0.1:{_controller.Port}";
 
         string pairUrl = $"{baseUrl.TrimEnd('/')}/pair?token={_currentToken}";
         TxtPairUrl.Text = pairUrl;
@@ -380,6 +412,21 @@ public partial class MainWindow : Window
         image.EndInit();
         image.Freeze();
         return image;
+    }
+
+    private void AttachController(IDeskLinkController next)
+    {
+        _controller.StateChanged -= OnControllerStateChanged;
+        _controller = next;
+        _controller.StateChanged += OnControllerStateChanged;
+        _switchControllerCallback(next);
+
+        _currentToken = string.Empty;
+        LoadSettingsFields();
+        RefreshEndpoints();
+        SyncAuthUi();
+        UpdateTunnelControls();
+        UpdateServiceUi();
     }
 
     // Event handlers
@@ -422,15 +469,15 @@ public partial class MainWindow : Window
             return;
 
         string prov = CmbTunnelProvider.SelectedIndex == 1 ? "cloudflared" : "localhost.run";
-        _configStore.Update(c => c.TunnelProvider = prov);
+        _controller.UpdateConfig(c => c.TunnelProvider = prov);
         UpdateTunnelControls();
     }
 
     private async void BtnTunnelToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_tunnelManager.Status is TunnelStatus.Running or TunnelStatus.Starting)
+        if (_controller.TunnelStatus is TunnelStatus.Running or TunnelStatus.Starting)
         {
-            _tunnelManager.Stop();
+            _controller.StopTunnel();
             ShowToast("Туннель остановлен");
             return;
         }
@@ -439,7 +486,7 @@ public partial class MainWindow : Window
         BtnTunnelToggle.IsEnabled = false;
         try
         {
-            await _tunnelManager.StartAsync(provider, _port);
+            await _controller.StartTunnelAsync(provider);
         }
         finally
         {
@@ -454,9 +501,10 @@ public partial class MainWindow : Window
         TxtTunnelStatus.Foreground = (SolidColorBrush)FindResource("WarnBrush");
         try
         {
+            var helper = new TunnelManager();
             var progress = new Progress<double>(p =>
                 TxtTunnelStatus.Text = $"Скачивание {Math.Round(p * 100)}%...");
-            await _tunnelManager.DownloadCloudflaredAsync(progress);
+            await helper.DownloadCloudflaredAsync(progress);
             ShowToast("cloudflared скачан — можно включать");
         }
         catch (Exception ex)
@@ -472,13 +520,13 @@ public partial class MainWindow : Window
 
     private void BtnCopyPin_Click(object sender, RoutedEventArgs e)
     {
-        Clipboard.SetText(_authService.CurrentPin);
+        Clipboard.SetText(_controller.CurrentPin);
         ShowToast("PIN-код скопирован");
     }
 
     private void BtnRegenPin_Click(object sender, RoutedEventArgs e)
     {
-        _authService.RegeneratePin();
+        _controller.RegeneratePin();
         ShowToast("PIN-код обновлён");
     }
 
@@ -488,7 +536,7 @@ public partial class MainWindow : Window
             return;
 
         bool paused = ChkPause.IsChecked == true;
-        _authService.SetPaused(paused);
+        _controller.SetPaused(paused);
         ShowToast(paused ? "Доступ поставлен на паузу" : "Доступ возобновлён");
     }
 
@@ -496,21 +544,148 @@ public partial class MainWindow : Window
     {
         if (sender is Button btn && btn.Tag is string id)
         {
-            if (_authService.RevokeSessionById(id))
+            if (_controller.RevokeSessionById(id))
                 ShowToast("Устройство отозвано");
         }
     }
 
     private void BtnRevokeAll_Click(object sender, RoutedEventArgs e)
     {
-        _authService.RevokeAllSessions();
+        _controller.RevokeAllSessions();
         RegenerateQr(newToken: true, animate: true);
         ShowToast("Все доверенные устройства отозваны");
     }
 
+    private async void BtnServiceToggle_Click(object sender, RoutedEventArgs e)
+    {
+        BtnServiceToggle.IsEnabled = false;
+        try
+        {
+            if (!_controller.IsServiceMode)
+            {
+                string srcConfig = _controller.ConfigPath;
+                string sharedDir = _controller.GetConfigSnapshot().SharedDirectory;
+
+                // Stop local server before elevated service grabs the port.
+                await _controller.StopLocalServerAsync();
+
+                var res = await Task.Run(() => ServiceInstaller.LaunchElevatedInstaller(install: true, srcConfig, sharedDir));
+                if (res.Ok)
+                {
+                    await Task.Delay(500);
+                    AttachController(new ServiceDeskLinkController());
+                    ShowToast("Служба установлена — работает на экране блокировки");
+                }
+                else
+                {
+                    // Restore local server if user cancelled UAC or install failed.
+                    StartLocalFallbackController(srcConfig);
+                    ShowToast(res.Message);
+                }
+            }
+            else
+            {
+                string userConfig = ConfigStore.ResolveConfigPath();
+                var res = await Task.Run(() => ServiceInstaller.LaunchElevatedInstaller(install: false, userConfig, string.Empty));
+                if (res.Ok)
+                {
+                    StartLocalFallbackController(userConfig);
+                    ShowToast("Служба удалена — вернулись в обычный режим");
+                }
+                else
+                {
+                    ShowToast(res.Message);
+                }
+            }
+        }
+        finally
+        {
+            BtnServiceToggle.IsEnabled = true;
+            UpdateServiceUi();
+        }
+    }
+
+    private void StartLocalFallbackController(string configPath)
+    {
+        try
+        {
+            var cfgStore = new ConfigStore(configPath);
+            var cfg = cfgStore.GetSnapshot();
+            var auth = new AuthService(cfgStore);
+            var files = new FileShareService(() => cfgStore.GetSnapshot().SharedDirectory);
+            var desktop = new LocalDesktopBridge(
+                new InputService(),
+                new ScreenCaptureService(),
+                new AudioService(),
+                new ClipboardService(),
+                new PowerService());
+            var tunnel = new TunnelManager();
+            var webHost = new WebHostRunner(cfgStore, auth, files, desktop);
+            webHost.StartAsync(cfg.Port).GetAwaiter().GetResult();
+            AttachController(new LocalDeskLinkController(cfgStore, auth, tunnel, webHost));
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Не удалось перезапустить сервер: {ex.Message}");
+        }
+    }
+
+    private async void BtnTgDetect_Click(object sender, RoutedEventArgs e)
+    {
+        string token = TxtTgToken.Text.Trim();
+        BtnTgDetect.IsEnabled = false;
+        try
+        {
+            var res = await _controller.DetectTelegramChatAsync(token);
+            if (res.Ok && !string.IsNullOrWhiteSpace(res.ChatId))
+                TxtTgChatId.Text = res.ChatId;
+            ShowToast(res.Message);
+        }
+        finally
+        {
+            BtnTgDetect.IsEnabled = true;
+        }
+    }
+
+    private void BtnTgSave_Click(object sender, RoutedEventArgs e)
+    {
+        string token = TxtTgToken.Text.Trim();
+        string chatId = TxtTgChatId.Text.Trim();
+        bool notify = ChkTgNotify.IsChecked == true;
+        bool quickLogin = ChkTgQuickLogin.IsChecked == true;
+
+        _controller.UpdateConfig(c =>
+        {
+            c.TelegramBotToken = token;
+            c.TelegramChatId = chatId;
+            c.TelegramNotifyOnStart = notify;
+            c.TelegramIncludeQuickLogin = quickLogin;
+            if (notify && !string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(chatId))
+                c.AutoStartTunnel = true;
+        });
+
+        ShowToast(notify
+            ? "Telegram сохранён · авто-туннель включён"
+            : "Настройки Telegram сохранены");
+    }
+
+    private async void BtnTgTest_Click(object sender, RoutedEventArgs e)
+    {
+        BtnTgTest.IsEnabled = false;
+        try
+        {
+            var res = await _controller.TestTelegramAsync(TxtTgToken.Text.Trim(), TxtTgChatId.Text.Trim());
+            ShowToast(res.Message);
+        }
+        finally
+        {
+            BtnTgTest.IsEnabled = true;
+        }
+    }
+
     private void BtnOpenDir_Click(object sender, RoutedEventArgs e)
     {
-        string dir = _configStore.GetSnapshot().SharedDirectory;
+        string dir = _controller.GetConfigSnapshot().SharedDirectory;
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
     }
@@ -520,13 +695,13 @@ public partial class MainWindow : Window
         using var dialog = new WinForms.FolderBrowserDialog
         {
             Description = "Выберите папку обмена файлами для DeskLink",
-            SelectedPath = _configStore.GetSnapshot().SharedDirectory,
+            SelectedPath = _controller.GetConfigSnapshot().SharedDirectory,
             UseDescriptionForTitle = true
         };
         if (dialog.ShowDialog() == WinForms.DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
         {
             Directory.CreateDirectory(dialog.SelectedPath);
-            _configStore.Update(c => c.SharedDirectory = dialog.SelectedPath);
+            _controller.UpdateConfig(c => c.SharedDirectory = dialog.SelectedPath);
             TxtSharedDir.Text = dialog.SelectedPath;
             ShowToast("Папка обмена обновлена");
         }
@@ -544,7 +719,7 @@ public partial class MainWindow : Window
 
     private void BtnFirewall_Click(object sender, RoutedEventArgs e)
     {
-        FirewallService.RequestOpenPort(_port, out string message);
+        FirewallService.RequestOpenPort(_controller.Port, out string message);
         ShowToast(message);
     }
 

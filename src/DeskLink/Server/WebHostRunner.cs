@@ -23,11 +23,7 @@ public sealed class WebHostRunner : IAsyncDisposable
     private readonly ConfigStore _configStore;
     private readonly AuthService _authService;
     private readonly FileShareService _fileShareService;
-    private readonly InputService _inputService;
-    private readonly AudioService _audioService;
-    private readonly ScreenCaptureService _screenCapture;
-    private readonly ClipboardService _clipboardService;
-    private readonly PowerService _powerService;
+    private readonly IDesktopBridge _desktop;
 
     private WebApplication? _app;
     private UdpDiscoveryResponder? _discovery;
@@ -39,20 +35,29 @@ public sealed class WebHostRunner : IAsyncDisposable
         ConfigStore configStore,
         AuthService authService,
         FileShareService fileShareService,
+        IDesktopBridge desktop)
+    {
+        _configStore = configStore;
+        _authService = authService;
+        _fileShareService = fileShareService;
+        _desktop = desktop;
+    }
+
+    public WebHostRunner(
+        ConfigStore configStore,
+        AuthService authService,
+        FileShareService fileShareService,
         InputService inputService,
         AudioService audioService,
         ScreenCaptureService screenCapture,
         ClipboardService clipboardService,
         PowerService powerService)
+        : this(
+            configStore,
+            authService,
+            fileShareService,
+            new LocalDesktopBridge(inputService, screenCapture, audioService, clipboardService, powerService))
     {
-        _configStore = configStore;
-        _authService = authService;
-        _fileShareService = fileShareService;
-        _inputService = inputService;
-        _audioService = audioService;
-        _screenCapture = screenCapture;
-        _clipboardService = clipboardService;
-        _powerService = powerService;
     }
 
     public async Task StartAsync(int port, CancellationToken ct = default, bool enableDiscovery = true)
@@ -136,7 +141,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         {
             ok = true,
             app = "DeskLink",
-            version = "1.2.0"
+            version = "1.3.0"
         }));
 
         app.MapGet("/pair", (HttpContext ctx) =>
@@ -154,14 +159,78 @@ public sealed class WebHostRunner : IAsyncDisposable
 
         app.MapGet("/api/auth/status", (HttpContext ctx) =>
         {
+            var cfg = _configStore.GetSnapshot();
             var session = _authService.ValidateSession(AuthMiddleware.GetSessionCookie(ctx));
             return Results.Ok(new
             {
                 authenticated = session is not null && !_authService.IsPaused,
                 paused = _authService.IsPaused,
                 machineName = Environment.MachineName,
+                machineId = cfg.MachineId,
+                serviceMode = _desktop.IsServiceMode,
                 sessionId = session?.Id,
                 deviceName = session?.DeviceName
+            });
+        });
+
+        app.MapPost("/api/auth/roaming-token", (HttpContext ctx) =>
+        {
+            string? currentToken = ctx.Items["dl_session_token"] as string ?? AuthMiddleware.GetSessionCookie(ctx);
+            string? newToken = _authService.IssueRoamingToken(currentToken);
+            if (string.IsNullOrWhiteSpace(newToken))
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+
+            AuthMiddleware.SetSessionCookie(ctx, newToken);
+            return Results.Ok(new
+            {
+                ok = true,
+                token = newToken,
+                machineId = _configStore.GetSnapshot().MachineId
+            });
+        });
+
+        app.MapPost("/api/auth/resume", async (HttpContext ctx) =>
+        {
+            string? header = ctx.Request.Headers[AuthMiddleware.ClientHeaderName].FirstOrDefault();
+            if (!string.Equals(header, "1", StringComparison.Ordinal))
+            {
+                return Results.Json(new
+                {
+                    error = "missing_client_header",
+                    message = "Требуется заголовок X-DeskLink-Client: 1"
+                }, statusCode: StatusCodes.Status403Forbidden);
+            }
+
+            ResumeRequest? req;
+            try
+            {
+                req = await ctx.Request.ReadFromJsonAsync<ResumeRequest>(JsonOpts, ctx.RequestAborted);
+            }
+            catch
+            {
+                return Results.BadRequest(new { error = "invalid_json" });
+            }
+
+            string ip = AuthMiddleware.GetClientIp(ctx);
+            string ua = ctx.Request.Headers.UserAgent.ToString();
+            var result = _authService.TryResumeWithToken(req?.Token, ip, ua);
+            if (!result.Succeeded || result.Session is null || string.IsNullOrWhiteSpace(req?.Token))
+            {
+                if (result.Error == "paused")
+                    return Results.Json(new { error = "paused" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+                if (result.Error == "locked")
+                    return Results.Json(new { error = "locked", retryAfterSeconds = result.RetryAfterSeconds }, statusCode: StatusCodes.Status429TooManyRequests);
+                return Results.Json(new { error = result.Error ?? "invalid_token" }, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            AuthMiddleware.SetSessionCookie(ctx, req.Token.Trim());
+            return Results.Ok(new
+            {
+                ok = true,
+                sessionId = result.Session.Id,
+                deviceName = result.Session.DeviceName,
+                machineName = Environment.MachineName,
+                machineId = _configStore.GetSnapshot().MachineId
             });
         });
 
@@ -220,9 +289,12 @@ public sealed class WebHostRunner : IAsyncDisposable
             return Results.Ok(new
             {
                 machineName = Environment.MachineName,
-                monitors = _screenCapture.GetMonitors(),
-                audio = _audioService.GetState(),
-                powerTimer = _powerService.GetTimerState(),
+                machineId = cfg.MachineId,
+                desktopState = _desktop.GetDesktopState(),
+                serviceMode = _desktop.IsServiceMode,
+                monitors = _desktop.GetMonitors(),
+                audio = _desktop.GetAudioState(),
+                powerTimer = _desktop.GetTimerState(),
                 sharedDirectory = cfg.SharedDirectory,
                 defaultScreen = new
                 {
@@ -233,14 +305,46 @@ public sealed class WebHostRunner : IAsyncDisposable
             });
         });
 
-        app.MapGet("/api/audio", () => Results.Ok(_audioService.GetState()));
+        app.MapPost("/api/system/unlock", async (HttpContext ctx) =>
+        {
+            UnlockRequest? req;
+            try
+            {
+                req = await ctx.Request.ReadFromJsonAsync<UnlockRequest>(JsonOpts, ctx.RequestAborted);
+            }
+            catch
+            {
+                return Results.BadRequest(new { error = "invalid_json" });
+            }
+
+            var result = await _desktop.UnlockAsync(
+                req?.Password,
+                req?.PressEnter ?? true,
+                req?.UseSas ?? false,
+                ctx.RequestAborted);
+
+            return Results.Ok(new
+            {
+                ok = result.Ok,
+                state = result.State,
+                message = result.Message
+            });
+        });
+
+        app.MapPost("/api/system/sas", () =>
+        {
+            bool ok = _desktop.SendSas();
+            return Results.Ok(new { ok });
+        });
+
+        app.MapGet("/api/audio", () => Results.Ok(_desktop.GetAudioState()));
 
         app.MapPost("/api/audio/volume", async (HttpContext ctx) =>
         {
             var req = await ctx.Request.ReadFromJsonAsync<VolumeRequest>(JsonOpts, ctx.RequestAborted);
             if (req is null)
                 return Results.BadRequest(new { error = "invalid_body" });
-            return Results.Ok(_audioService.SetVolume(req.Volume));
+            return Results.Ok(_desktop.SetVolume(req.Volume));
         });
 
         app.MapPost("/api/audio/mute", async (HttpContext ctx) =>
@@ -259,8 +363,8 @@ public sealed class WebHostRunner : IAsyncDisposable
             }
 
             var state = req?.Muted is bool explicitMute
-                ? _audioService.SetMute(explicitMute)
-                : _audioService.ToggleMute();
+                ? _desktop.SetMute(explicitMute)
+                : _desktop.ToggleMute();
             return Results.Ok(state);
         });
 
@@ -279,7 +383,7 @@ public sealed class WebHostRunner : IAsyncDisposable
             if (key is null)
                 return Results.BadRequest(new { error = "unknown_action" });
 
-            _inputService.SendKeyCombo([key]);
+            _desktop.SendKeyCombo([key]);
             return Results.Ok(new { ok = true, action });
         });
 
@@ -292,36 +396,36 @@ public sealed class WebHostRunner : IAsyncDisposable
             switch (action)
             {
                 case "lock":
-                    _powerService.Lock();
+                    _desktop.Lock();
                     break;
                 case "sleep":
                     _ = Task.Run(async () =>
                     {
                         await Task.Delay(300);
-                        _powerService.Sleep();
+                        _desktop.Sleep();
                     });
                     break;
                 case "shutdown":
-                    _powerService.Shutdown(delaySeconds);
+                    _desktop.Shutdown(delaySeconds);
                     break;
                 case "restart":
-                    _powerService.Restart(delaySeconds);
+                    _desktop.Restart(delaySeconds);
                     break;
                 case "cancel":
-                    _powerService.CancelScheduled();
+                    _desktop.CancelScheduled();
                     break;
                 default:
                     return Results.BadRequest(new { error = "unknown_action" });
             }
 
-            return Results.Ok(new { ok = true, action, powerTimer = _powerService.GetTimerState() });
+            return Results.Ok(new { ok = true, action, powerTimer = _desktop.GetTimerState() });
         });
 
         app.MapGet("/api/clipboard", () =>
         {
             try
             {
-                return Results.Ok(new { text = _clipboardService.GetText() });
+                return Results.Ok(new { text = _desktop.GetClipboardText() });
             }
             catch (Exception ex)
             {
@@ -336,7 +440,7 @@ public sealed class WebHostRunner : IAsyncDisposable
                 return Results.BadRequest(new { error = "invalid_body" });
             try
             {
-                _clipboardService.SetText(req.Text ?? string.Empty);
+                _desktop.SetClipboardText(req.Text ?? string.Empty);
                 return Results.Ok(new { ok = true });
             }
             catch (Exception ex)
@@ -445,9 +549,30 @@ public sealed class WebHostRunner : IAsyncDisposable
             }
         }
 
-        // Send initial audio state.
-        var initialAudio = _audioService.GetState();
+        // Send initial audio and desktop lock state.
+        var initialAudio = _desktop.GetAudioState();
         await SendJsonAsync(new { t = "audio", volume = initialAudio.Volume, muted = initialAudio.Muted });
+        string lastDesktopState = _desktop.GetDesktopState();
+        await SendJsonAsync(new { t = "desktop", state = lastDesktopState });
+
+        var desktopPollTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
+                {
+                    await Task.Delay(1500, cts.Token);
+                    string cur = _desktop.GetDesktopState();
+                    if (!string.Equals(cur, lastDesktopState, StringComparison.Ordinal))
+                    {
+                        lastDesktopState = cur;
+                        await SendJsonAsync(new { t = "desktop", state = cur });
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (WebSocketException) { }
+        }, cts.Token);
 
         var buffer = new byte[16 * 1024];
         try
@@ -475,7 +600,7 @@ public sealed class WebHostRunner : IAsyncDisposable
                     case "move":
                         int dx = root.TryGetProperty("dx", out var dxP) ? dxP.GetInt32() : 0;
                         int dy = root.TryGetProperty("dy", out var dyP) ? dyP.GetInt32() : 0;
-                        _inputService.MoveRelative(dx, dy);
+                        _desktop.MoveRelative(dx, dy);
                         break;
 
                     case "click":
@@ -483,18 +608,18 @@ public sealed class WebHostRunner : IAsyncDisposable
                     case "down":
                     case "up":
                         string btn = root.TryGetProperty("b", out var bP) ? (bP.GetString() ?? "left") : "left";
-                        _inputService.MouseAction(btn, msgType);
+                        _desktop.MouseAction(btn, msgType);
                         break;
 
                     case "scroll":
                         int sdx = root.TryGetProperty("dx", out var sdxP) ? sdxP.GetInt32() : 0;
                         int sdy = root.TryGetProperty("dy", out var sdyP) ? sdyP.GetInt32() : 0;
-                        _inputService.Scroll(sdx, sdy);
+                        _desktop.Scroll(sdx, sdy);
                         break;
 
                     case "text":
                         string text = root.TryGetProperty("s", out var sP) ? (sP.GetString() ?? string.Empty) : string.Empty;
-                        _inputService.TypeText(text);
+                        _desktop.TypeText(text);
                         break;
 
                     case "key":
@@ -507,13 +632,13 @@ public sealed class WebHostRunner : IAsyncDisposable
                                 if (!string.IsNullOrEmpty(kv))
                                     keys.Add(kv);
                             }
-                            _inputService.SendKeyCombo(keys);
+                            _desktop.SendKeyCombo(keys);
                         }
                         break;
 
                     case "vol":
                         int vol = root.TryGetProperty("v", out var vP) ? vP.GetInt32() : 0;
-                        var updated = _audioService.SetVolume(vol);
+                        var updated = _desktop.SetVolume(vol);
                         await SendJsonAsync(new { t = "audio", volume = updated.Volume, muted = updated.Muted });
                         break;
 
@@ -529,6 +654,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         finally
         {
             cts.Cancel();
+            try { await desktopPollTask; } catch { }
         }
     }
 
@@ -576,7 +702,7 @@ public sealed class WebHostRunner : IAsyncDisposable
 
         async Task SendMetaAsync(int monitorIdx)
         {
-            var monitors = _screenCapture.GetMonitors();
+            var monitors = _desktop.GetMonitors();
             int safeIdx = monitors.Count > 0 ? Math.Clamp(monitorIdx, 0, monitors.Count - 1) : 0;
             int w = monitors.Count > 0 ? monitors[safeIdx].Width : 0;
             int h = monitors.Count > 0 ? monitors[safeIdx].Height : 0;
@@ -624,7 +750,7 @@ public sealed class WebHostRunner : IAsyncDisposable
                 }
 
                 sw.Restart();
-                byte[]? jpeg = _screenCapture.CaptureJpeg(monitor, scale, quality);
+                byte[]? jpeg = _desktop.CaptureJpeg(monitor, scale, quality);
                 if (jpeg is null)
                 {
                     if (!lastUnavailable)
@@ -699,25 +825,25 @@ public sealed class WebHostRunner : IAsyncDisposable
                         int mon;
                         lock (stateSync) mon = state.Monitor;
 
-                        _inputService.MoveAbsolute(x, y, mon);
+                        _desktop.MoveAbsolute(x, y, mon);
                         switch (action)
                         {
                             case "move":
                                 break;
                             case "rclick":
-                                _inputService.MouseAction("right", "click");
+                                _desktop.MouseAction("right", "click");
                                 break;
                             case "dblclick":
-                                _inputService.MouseAction("left", "dblclick");
+                                _desktop.MouseAction("left", "dblclick");
                                 break;
                             case "down":
-                                _inputService.MouseAction("left", "down");
+                                _desktop.MouseAction("left", "down");
                                 break;
                             case "up":
-                                _inputService.MouseAction("left", "up");
+                                _desktop.MouseAction("left", "up");
                                 break;
                             default:
-                                _inputService.MouseAction("left", "click");
+                                _desktop.MouseAction("left", "click");
                                 break;
                         }
                         break;
@@ -728,8 +854,8 @@ public sealed class WebHostRunner : IAsyncDisposable
                         int sdy = root.TryGetProperty("dy", out var sdyP) ? sdyP.GetInt32() : 0;
                         int sMon;
                         lock (stateSync) sMon = state.Monitor;
-                        _inputService.MoveAbsolute(sx, sy, sMon);
-                        _inputService.Scroll(0, sdy);
+                        _desktop.MoveAbsolute(sx, sy, sMon);
+                        _desktop.Scroll(0, sdy);
                         break;
                 }
             }
@@ -774,6 +900,8 @@ public sealed class WebHostRunner : IAsyncDisposable
     }
 
     private sealed record PinLoginRequest(string? Pin);
+    private sealed record ResumeRequest(string? Token);
+    private sealed record UnlockRequest(string? Password, bool? PressEnter, bool? UseSas);
     private sealed record VolumeRequest(int Volume);
     private sealed record MuteRequest(bool? Muted);
     private sealed record MediaRequest(string? Action);

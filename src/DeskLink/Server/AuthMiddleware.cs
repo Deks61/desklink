@@ -21,7 +21,8 @@ public static class AuthMiddleware
         "/pair",
         "/api/health",
         "/api/auth/status",
-        "/api/auth/login"
+        "/api/auth/login",
+        "/api/auth/resume"
     };
 
     public static string GetClientIp(HttpContext context)

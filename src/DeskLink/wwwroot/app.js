@@ -9,6 +9,8 @@
 
   const state = {
     authenticated: false,
+    machineId: '',
+    desktopState: 'unknown',
     activeTab: 'remote',
     pinBuffer: '',
     lockTimer: null,
@@ -138,14 +140,17 @@
     $('pin-screen').classList.remove('hidden');
   }
 
-  function showAppShell(machineName) {
+  function showAppShell(machineName, machineId) {
     state.authenticated = true;
     if (machineName) $('machine-name').textContent = machineName;
+    if (machineId) state.machineId = machineId;
     $('pin-screen').classList.add('hidden');
     $('app-shell').classList.remove('hidden');
+    updateUnlockBadge();
     startControlWs();
     loadSystemInfo();
     loadFiles();
+    ensureRoamingToken(state.machineId);
   }
 
   async function submitPin() {
@@ -163,7 +168,7 @@
         haptic(16);
         state.pinBuffer = '';
         renderPinDots();
-        showAppShell(data.machineName);
+        showAppShell(data.machineName, data.machineId || state.machineId);
         return;
       }
       shakePinDots();
@@ -213,7 +218,12 @@
   });
 
   $('btn-logout').addEventListener('click', async () => {
-    try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
+    try {
+      if (state.machineId && window.DeskLinkAndroid && typeof window.DeskLinkAndroid.clearTrustedToken === 'function') {
+        window.DeskLinkAndroid.clearTrustedToken(state.machineId);
+      }
+      await api('/api/auth/logout', { method: 'POST' });
+    } catch {}
     showPinScreen();
   });
 
@@ -266,6 +276,7 @@
       try {
         const msg = JSON.parse(ev.data);
         if (msg.t === 'audio') applyAudioUi(msg.volume, msg.muted);
+        else if (msg.t === 'desktop') applyDesktopState(msg.state);
       } catch {}
     };
     ws.onclose = () => {
@@ -1092,11 +1103,209 @@
     }
   });
 
+  // Roaming trust token & Lockscreen unlock helpers
+  function hasAndroidBridge() {
+    return !!(window.DeskLinkAndroid && typeof window.DeskLinkAndroid.getTrustedToken === 'function');
+  }
+
+  async function ensureRoamingToken(machineId) {
+    if (!machineId || !hasAndroidBridge()) return;
+    try {
+      const existing = window.DeskLinkAndroid.getTrustedToken(machineId);
+      if (existing && existing.length > 10) return;
+      const resp = await api('/api/auth/roaming-token', { method: 'POST' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.token && typeof window.DeskLinkAndroid.saveTrustedToken === 'function') {
+        window.DeskLinkAndroid.saveTrustedToken(machineId, data.token);
+      }
+    } catch {}
+  }
+
+  async function tryResumeTrustedSession(machineId) {
+    if (!machineId || !hasAndroidBridge()) return false;
+    try {
+      const token = window.DeskLinkAndroid.getTrustedToken(machineId);
+      if (!token) return false;
+      const resp = await fetch('/api/auth/resume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-DeskLink-Client': '1' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ token })
+      });
+      if (resp.ok) return true;
+      if (resp.status === 401 && typeof window.DeskLinkAndroid.clearTrustedToken === 'function') {
+        window.DeskLinkAndroid.clearTrustedToken(machineId);
+      }
+    } catch {}
+    return false;
+  }
+
+  function unlockStorageKey() {
+    return `dl_unlock_${state.machineId || 'default'}`;
+  }
+
+  function loadUnlockConfig() {
+    try {
+      let raw = '';
+      if (state.machineId && window.DeskLinkAndroid && typeof window.DeskLinkAndroid.getUnlockConfig === 'function') {
+        raw = window.DeskLinkAndroid.getUnlockConfig(state.machineId) || '';
+      }
+      if (!raw) raw = localStorage.getItem(unlockStorageKey()) || '';
+      if (!raw) return { password: '', pressEnter: true, useSas: false };
+      const parsed = JSON.parse(raw);
+      return {
+        password: typeof parsed.password === 'string' ? parsed.password : '',
+        pressEnter: parsed.pressEnter !== false,
+        useSas: !!parsed.useSas
+      };
+    } catch {
+      return { password: '', pressEnter: true, useSas: false };
+    }
+  }
+
+  function saveUnlockConfig(cfg) {
+    const raw = JSON.stringify({
+      password: cfg.password || '',
+      pressEnter: cfg.pressEnter !== false,
+      useSas: !!cfg.useSas
+    });
+    if (state.machineId && window.DeskLinkAndroid && typeof window.DeskLinkAndroid.saveUnlockConfig === 'function') {
+      window.DeskLinkAndroid.saveUnlockConfig(state.machineId, raw);
+    } else {
+      try { localStorage.setItem(unlockStorageKey(), raw); } catch {}
+    }
+    updateUnlockBadge();
+  }
+
+  function clearUnlockConfig() {
+    if (state.machineId && window.DeskLinkAndroid && typeof window.DeskLinkAndroid.clearUnlockConfig === 'function') {
+      window.DeskLinkAndroid.clearUnlockConfig(state.machineId);
+    }
+    try { localStorage.removeItem(unlockStorageKey()); } catch {}
+    updateUnlockBadge();
+  }
+
+  function updateUnlockBadge() {
+    const badge = $('unlock-saved-badge');
+    if (!badge) return;
+    const cfg = loadUnlockConfig();
+    badge.textContent = cfg.password ? 'Пароль сохранён' : 'Не задан';
+    badge.style.color = cfg.password ? '#38d9a9' : '';
+  }
+
+  function applyDesktopState(deskState) {
+    if (!deskState) return;
+    state.desktopState = deskState;
+    const locked = deskState === 'lockscreen';
+    const banner = $('lockscreen-banner');
+    const sasChip = $('btn-screen-sas');
+    if (banner) banner.classList.toggle('hidden', !locked);
+    if (sasChip) sasChip.classList.toggle('hidden', !locked);
+  }
+
+  function openUnlockModal() {
+    const cfg = loadUnlockConfig();
+    $('unlock-pwd-input').value = cfg.password || '';
+    $('unlock-pwd-input').type = 'password';
+    $('unlock-enter-chk').checked = cfg.pressEnter !== false;
+    $('unlock-sas-chk').checked = !!cfg.useSas;
+    $('unlock-modal').classList.remove('hidden');
+    haptic(10);
+  }
+
+  function closeUnlockModal() {
+    $('unlock-modal').classList.add('hidden');
+  }
+
+  async function runUnlock(cfgOverride = null) {
+    const cfg = cfgOverride || loadUnlockConfig();
+    if (!cfg.password) {
+      openUnlockModal();
+      return;
+    }
+    toast('Бужу ПК и ввожу пароль...');
+    haptic(14);
+    try {
+      const resp = await api('/api/system/unlock', {
+        method: 'POST',
+        json: {
+          password: cfg.password,
+          pressEnter: cfg.pressEnter !== false,
+          useSas: !!cfg.useSas
+        }
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (data.state === 'unlocked' || data.state === 'already_unlocked') {
+        applyDesktopState('default');
+        toast(data.message || 'ПК разблокирован!');
+      } else {
+        toast(data.message || 'Команда отправлена', !data.ok);
+      }
+    } catch {}
+  }
+
+  async function sendSas() {
+    haptic(12);
+    try {
+      const resp = await api('/api/system/sas', { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      toast(data.ok ? 'Отправлено Ctrl+Alt+Del' : 'Ctrl+Alt+Del недоступен (включите службу Windows)', !data.ok);
+    } catch {}
+  }
+
+  $('btn-banner-unlock').addEventListener('click', () => runUnlock());
+  $('btn-banner-sas').addEventListener('click', sendSas);
+  $('btn-banner-settings').addEventListener('click', openUnlockModal);
+  $('btn-screen-unlock').addEventListener('click', () => runUnlock());
+  $('btn-screen-sas').addEventListener('click', sendSas);
+  $('btn-media-unlock').addEventListener('click', () => runUnlock());
+  $('btn-media-unlock-cfg').addEventListener('click', openUnlockModal);
+
+  $('unlock-modal').addEventListener('click', (e) => {
+    if (e.target === $('unlock-modal')) closeUnlockModal();
+  });
+  $('btn-unlock-eye').addEventListener('click', () => {
+    const inp = $('unlock-pwd-input');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  });
+  $('btn-unlock-save').addEventListener('click', () => {
+    const cfg = {
+      password: $('unlock-pwd-input').value,
+      pressEnter: $('unlock-enter-chk').checked,
+      useSas: $('unlock-sas-chk').checked
+    };
+    saveUnlockConfig(cfg);
+    closeUnlockModal();
+    toast(cfg.password ? 'Пароль сохранён на телефоне' : 'Настройки сохранены');
+  });
+  $('btn-unlock-run').addEventListener('click', async () => {
+    const cfg = {
+      password: $('unlock-pwd-input').value,
+      pressEnter: $('unlock-enter-chk').checked,
+      useSas: $('unlock-sas-chk').checked
+    };
+    saveUnlockConfig(cfg);
+    closeUnlockModal();
+    await runUnlock(cfg);
+  });
+  $('btn-unlock-delete').addEventListener('click', () => {
+    clearUnlockConfig();
+    $('unlock-pwd-input').value = '';
+    closeUnlockModal();
+    toast('Пароль удалён с телефона');
+  });
+
   async function loadSystemInfo() {
     try {
       const resp = await api('/api/system/info');
       const data = await resp.json();
       if (data.machineName) $('machine-name').textContent = data.machineName;
+      if (data.machineId) {
+        state.machineId = data.machineId;
+        updateUnlockBadge();
+      }
+      if (data.desktopState) applyDesktopState(data.desktopState);
       if (data.audio) applyAudioUi(data.audio.volume, data.audio.muted);
       if (data.powerTimer) applyPowerTimer(data.powerTimer);
       populateMonitors(data.monitors);
@@ -1123,8 +1332,15 @@
     try {
       const resp = await fetch('/api/auth/status', { credentials: 'same-origin' });
       const data = await resp.json();
-      if (data.authenticated) showAppShell(data.machineName);
-      else showPinScreen(data.paused ? 'Доступ на ПК поставлен на паузу' : '');
+      if (data.machineId) state.machineId = data.machineId;
+      if (data.authenticated) {
+        showAppShell(data.machineName, data.machineId);
+      } else if (!data.paused && data.machineId && await tryResumeTrustedSession(data.machineId)) {
+        showAppShell(data.machineName, data.machineId);
+        toast('Устройство опознано автоматически');
+      } else {
+        showPinScreen(data.paused ? 'Доступ на ПК поставлен на паузу' : '');
+      }
     } catch {
       showPinScreen('Нет связи с ПК');
     }

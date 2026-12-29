@@ -42,6 +42,13 @@ public sealed partial class TunnelManager : IDisposable
             return _logs.ToArray();
     }
 
+    public static string GetProgramDataCloudflaredPath() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "DeskLink",
+            "bin",
+            "cloudflared.exe");
+
     public static string GetManagedCloudflaredPath() =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -51,6 +58,10 @@ public sealed partial class TunnelManager : IDisposable
 
     public static string? FindCloudflaredExecutable()
     {
+        string programData = GetProgramDataCloudflaredPath();
+        if (File.Exists(programData))
+            return programData;
+
         string managed = GetManagedCloudflaredPath();
         if (File.Exists(managed))
             return managed;
@@ -132,7 +143,7 @@ public sealed partial class TunnelManager : IDisposable
                     "Не найден OpenSSH (ssh.exe) в системе.");
                 return Task.CompletedTask;
             }
-            args = $"-T -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:127.0.0.1:{localPort} nokey@localhost.run";
+            args = $"-T -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:127.0.0.1:{localPort} nokey@localhost.run";
             urlRegex = LocalhostRunUrlRegex();
         }
 

@@ -83,6 +83,10 @@
                                        FontWeight="SemiBold" Foreground="{StaticResource MintBrush}" />
                         </StackPanel>
                     </Border>
+                    <Border x:Name="ServiceBadge" Visibility="Collapsed" Background="#14233C" BorderBrush="#2A4C7E" BorderThickness="1"
+                            CornerRadius="99" Padding="8,3" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <TextBlock Text="Служба" FontSize="10.5" FontWeight="SemiBold" Foreground="#7CB0FF" />
+                    </Border>
                 </StackPanel>
 
                 <!-- Segmented Navigation with Sliding Pill -->
@@ -382,64 +386,159 @@
                 <Grid.RenderTransform>
                     <TranslateTransform x:Name="PanelSettingsShift" Y="0" />
                 </Grid.RenderTransform>
-                <StackPanel>
-                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource SectionLabel}" Text="ПАПКА ОБМЕНА ФАЙЛАМИ" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                    <StackPanel>
+                        <!-- Service Mode Card -->
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="8" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="8" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="TxtSharedDir" Grid.Column="0" Style="{StaticResource DarkTextBox}" IsReadOnly="True" />
-                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Content="Открыть" Click="BtnOpenDir_Click" />
-                                <Button Grid.Column="4" Style="{StaticResource SecondaryButton}" Content="Изменить..." Click="BtnBrowseDir_Click" />
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Style="{StaticResource SectionLabel}" Text="ЭКРАН БЛОКИРОВКИ (СЛУЖБА WINDOWS)" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <Ellipse x:Name="ServiceDot" Width="8" Height="8" Fill="#4B5870" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="TxtServiceStatus" Text="Обычный режим · работает после входа в Windows"
+                                                   FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" FontSize="13" />
+                                    </StackPanel>
+                                    <TextBlock Text="Ставит системную службу LocalSystem: ПК виден и управляется сразу после нажатия кнопки питания, включая экран блокировки и окна UAC."
+                                               Foreground="{StaticResource MutedBrush}" FontSize="11.2" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button x:Name="BtnServiceToggle" Grid.Column="1" Style="{StaticResource PrimaryButton}"
+                                        Content="Установить службу" MinWidth="156"
+                                        VerticalAlignment="Center" Click="BtnServiceToggle_Click" />
                             </Grid>
-                        </StackPanel>
-                    </Border>
+                        </Border>
 
-                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                        <Grid>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="Запускать DeskLink вместе с Windows" FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextBrush}" FontSize="13.5" />
-                                <TextBlock Text="Автоматически поднимает сервер в трее при входе в систему"
-                                           Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,2,0,0" />
-                            </StackPanel>
-                            <CheckBox x:Name="ChkAutoStart" Style="{StaticResource ToggleSwitchMint}"
-                                      HorizontalAlignment="Right" VerticalAlignment="Center" Click="ChkAutoStart_Click" />
-                        </Grid>
-                    </Border>
-
-                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                        <Grid>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                <TextBlock Text="Брандмауэр Windows (для подключения по Wi-Fi)" FontWeight="SemiBold"
-                                           Foreground="{StaticResource TextBrush}" FontSize="13.5" />
-                                <TextBlock Text="Один раз добавляет правило для входящего TCP-порта локального сервера"
-                                           Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,2,0,0" />
-                            </StackPanel>
-                            <Button x:Name="BtnFirewall" Grid.Column="1" Style="{StaticResource PrimaryButton}"
-                                    Content="Разрешить порт" HorizontalAlignment="Right"
-                                    VerticalAlignment="Center" Click="BtnFirewall_Click" />
-                        </Grid>
-                    </Border>
-
-                    <Border Background="#0E1420" BorderBrush="#1C2638" BorderThickness="1" CornerRadius="14" Padding="16,12">
-                        <Grid>
+                        <!-- Telegram Bot Card -->
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="DeskLink v1.1.0" FontWeight="SemiBold" FontSize="12.5"
-                                           Foreground="{StaticResource TextBrush}" />
-                                <TextBlock x:Name="TxtConfigPath" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
+                                <TextBlock Style="{StaticResource SectionLabel}" Text="ДОСТУП С МОБИЛЬНОГО (TELEGRAM-БОТ)" />
+                                <TextBlock Text="Создайте бота в @BotFather, напишите ему /start и вставьте токен — ПК сам пришлёт свежую ссылку туннеля при включении."
+                                           Foreground="{StaticResource MutedBrush}" FontSize="11.2" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="96" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Bot Token" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                    <TextBox x:Name="TxtTgToken" Grid.Column="1" Style="{StaticResource DarkTextBox}"
+                                             FontFamily="Consolas" FontSize="11.5" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="96" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Chat ID" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                    <TextBox x:Name="TxtTgChatId" Grid.Column="1" Style="{StaticResource DarkTextBox}"
+                                             FontFamily="Consolas" FontSize="11.5" />
+                                    <Button x:Name="BtnTgDetect" Grid.Column="3" Style="{StaticResource SecondaryButton}"
+                                            Content="Найти ID" Padding="14,7" Click="BtnTgDetect_Click" />
+                                </Grid>
+
+                                <Border Background="#0E1522" BorderBrush="#1F2B40" BorderThickness="1"
+                                        CornerRadius="10" Padding="12,8" Margin="0,0,0,8">
+                                    <Grid>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="Слать ссылку при включении ПК" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextBrush}" FontSize="12.2" />
+                                            <TextBlock Text="Также включает авто-старт туннеля при загрузке службы"
+                                                       Foreground="{StaticResource MutedBrush}" FontSize="10.8" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ChkTgNotify" Style="{StaticResource ToggleSwitchMint}"
+                                                  HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+
+                                <Border Background="#0E1522" BorderBrush="#1F2B40" BorderThickness="1"
+                                        CornerRadius="10" Padding="12,8" Margin="0,0,0,10">
+                                    <Grid>
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                            <TextBlock Text="Кнопка быстрого входа без PIN" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextBrush}" FontSize="12.2" />
+                                            <TextBlock Text="Добавляет одноразовую кнопку входа (12 ч) для браузера"
+                                                       Foreground="{StaticResource MutedBrush}" FontSize="10.8" />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ChkTgQuickLogin" Style="{StaticResource ToggleSwitchMint}"
+                                                  HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="BtnTgTest" Style="{StaticResource SecondaryButton}" Content="Тест"
+                                            Margin="0,0,8,0" Click="BtnTgTest_Click" />
+                                    <Button x:Name="BtnTgSave" Style="{StaticResource PrimaryButton}" Content="Сохранить Telegram"
+                                            Click="BtnTgSave_Click" />
+                                </StackPanel>
                             </StackPanel>
-                            <TextBlock Text="Без подписок · Локально на твоём ПК" FontSize="11.5"
-                                       Foreground="{StaticResource MintBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                        </Grid>
-                    </Border>
-                </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SectionLabel}" Text="ПАПКА ОБМЕНА ФАЙЛАМИ" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtSharedDir" Grid.Column="0" Style="{StaticResource DarkTextBox}" IsReadOnly="True" />
+                                    <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Content="Открыть" Click="BtnOpenDir_Click" />
+                                    <Button Grid.Column="4" Style="{StaticResource SecondaryButton}" Content="Изменить..." Click="BtnBrowseDir_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Запускать окно DeskLink вместе с Windows" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextBrush}" FontSize="13.5" />
+                                    <TextBlock Text="Автоматически открывает иконку в трее при входе в систему"
+                                               Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox x:Name="ChkAutoStart" Style="{StaticResource ToggleSwitchMint}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center" Click="ChkAutoStart_Click" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Text="Брандмауэр Windows (для подключения по Wi-Fi)" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextBrush}" FontSize="13.5" />
+                                    <TextBlock Text="Один раз добавляет правило для входящего TCP-порта и UDP обнаружения"
+                                               Foreground="{StaticResource MutedBrush}" FontSize="11.5" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <Button x:Name="BtnFirewall" Style="{StaticResource PrimaryButton}"
+                                        Content="Разрешить порт" HorizontalAlignment="Right"
+                                        VerticalAlignment="Center" Click="BtnFirewall_Click" />
+                            </Grid>
+                        </Border>
+
+                        <Border Background="#0E1420" BorderBrush="#1C2638" BorderThickness="1" CornerRadius="14" Padding="16,12" Margin="0,0,0,6">
+                            <Grid>
+                                <StackPanel>
+                                    <TextBlock Text="DeskLink v1.3.0" FontWeight="SemiBold" FontSize="12.5"
+                                               Foreground="{StaticResource TextBrush}" />
+                                    <TextBlock x:Name="TxtConfigPath" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <TextBlock Text="Без подписок · Локально на твоём ПК" FontSize="11.5"
+                                           Foreground="{StaticResource MintBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
 
             <!-- Floating Animated Toast -->

@@ -21,6 +21,12 @@ public sealed record AuthResult(
     string? Error = null,
     int RetryAfterSeconds = 0);
 
+public sealed record ResumeResult(
+    bool Succeeded,
+    DeviceSession? Session = null,
+    string? Error = null,
+    int RetryAfterSeconds = 0);
+
 public sealed class AuthService
 {
     private const int MaxFailedAttemptsBeforeLock = 5;
@@ -75,13 +81,95 @@ public sealed class AuthService
         return updated.PinCode;
     }
 
-    public string GeneratePairingToken()
+    public string GeneratePairingToken(TimeSpan? customTtl = null)
     {
         var now = _clock();
         PruneExpiredTokens(now);
         string token = CreateUrlSafeToken(16);
-        _pairingTokens[token] = now + PairingTokenTtl;
+        var ttl = customTtl is { TotalSeconds: > 0 } ? customTtl.Value : PairingTokenTtl;
+        _pairingTokens[token] = now + ttl;
         return token;
+    }
+
+    public string? IssueRoamingToken(string? currentSessionToken)
+    {
+        if (string.IsNullOrWhiteSpace(currentSessionToken))
+            return null;
+
+        string oldHash = SessionStore.HashToken(currentSessionToken);
+        if (!_sessionsByHash.TryGetValue(oldHash, out var existing))
+            return null;
+
+        var now = _clock();
+        if (existing.ExpiresAt <= now)
+        {
+            _sessionsByHash.TryRemove(oldHash, out _);
+            PersistSessions();
+            StateChanged?.Invoke();
+            return null;
+        }
+
+        string newToken = CreateUrlSafeToken(32);
+        string newHash = SessionStore.HashToken(newToken);
+        var updated = existing with { LastSeenAt = now, ExpiresAt = now + TrustedSessionTtl };
+        _sessionsByHash[newHash] = updated;
+        _sessionsByHash.TryRemove(oldHash, out _);
+        PersistSessions();
+        StateChanged?.Invoke();
+        return newToken;
+    }
+
+    public ResumeResult TryResumeWithToken(string? token, string ip, string? userAgent)
+    {
+        var now = _clock();
+        string normalizedIp = string.IsNullOrWhiteSpace(ip) ? "unknown" : ip.Trim();
+
+        if (IsPaused)
+            return new ResumeResult(false, Error: "paused");
+
+        int retryAfter = GetRemainingLockSeconds(normalizedIp, now);
+        if (retryAfter > 0)
+            return new ResumeResult(false, Error: "locked", RetryAfterSeconds: retryAfter);
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            int lockSec = RecordFailure(normalizedIp, now);
+            return lockSec > 0
+                ? new ResumeResult(false, Error: "locked", RetryAfterSeconds: lockSec)
+                : new ResumeResult(false, Error: "invalid_token");
+        }
+
+        string hash = SessionStore.HashToken(token.Trim());
+        if (!_sessionsByHash.TryGetValue(hash, out var existing))
+        {
+            int lockSec = RecordFailure(normalizedIp, now);
+            return lockSec > 0
+                ? new ResumeResult(false, Error: "locked", RetryAfterSeconds: lockSec)
+                : new ResumeResult(false, Error: "invalid_token");
+        }
+
+        if (existing.ExpiresAt <= now)
+        {
+            _sessionsByHash.TryRemove(hash, out _);
+            PersistSessions();
+            StateChanged?.Invoke();
+            return new ResumeResult(false, Error: "expired_token");
+        }
+
+        _attemptsByIp.TryRemove(normalizedIp, out _);
+        string deviceName = string.IsNullOrWhiteSpace(userAgent)
+            ? existing.DeviceName
+            : SessionStore.ParseDeviceName(userAgent);
+        var updated = existing with
+        {
+            Ip = normalizedIp,
+            DeviceName = deviceName,
+            LastSeenAt = now
+        };
+        _sessionsByHash[hash] = updated;
+        PersistSessions();
+        StateChanged?.Invoke();
+        return new ResumeResult(true, Session: updated);
     }
 
     public AuthResult TryConsumePairingToken(string? token, string ip, string userAgent)

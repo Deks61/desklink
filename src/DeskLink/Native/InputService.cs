@@ -1,7 +1,8 @@
 using System.Runtime.InteropServices;
-using WinForms = System.Windows.Forms;
 
 namespace DeskLink.Native;
+
+public sealed record UnlockResult(bool Ok, string State, string Message);
 
 public sealed class InputService
 {
@@ -79,6 +80,9 @@ public sealed class InputService
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
 
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
+
     private static readonly Dictionary<string, (ushort Vk, bool Extended)> KeyMap = BuildKeyMap();
 
     public void MoveRelative(int dx, int dy)
@@ -91,12 +95,12 @@ public sealed class InputService
 
     public void MoveAbsolute(double normX, double normY, int monitorIndex)
     {
-        var screens = WinForms.Screen.AllScreens;
-        if (screens.Length == 0)
+        var monitors = Win32Desktop.EnumMonitors();
+        if (monitors.Count == 0)
             return;
 
-        int idx = Math.Clamp(monitorIndex, 0, screens.Length - 1);
-        var bounds = screens[idx].Bounds;
+        int idx = Math.Clamp(monitorIndex, 0, monitors.Count - 1);
+        var bounds = monitors[idx];
 
         double cx = Math.Clamp(normX, 0.0, 1.0);
         double cy = Math.Clamp(normY, 0.0, 1.0);
@@ -201,6 +205,125 @@ public sealed class InputService
 
         if (batch.Count > 0)
             SendInputs(batch.ToArray());
+    }
+
+    public void TypePasswordSlow(string password, int delayMs = 25)
+    {
+        if (string.IsNullOrEmpty(password))
+            return;
+
+        int safeDelay = Math.Clamp(delayMs, 5, 150);
+        foreach (char ch in password)
+        {
+            if (ch is '\r' or '\n')
+                continue;
+
+            if (ch is >= '0' and <= '9')
+            {
+                ushort vk = ch;
+                ushort scan = (ushort)MapVirtualKeyW(vk, 0);
+                SendInputs([
+                    new INPUT
+                    {
+                        Type = INPUT_KEYBOARD,
+                        Union = new InputUnion
+                        {
+                            Keyboard = new KEYBDINPUT { WVk = vk, WScan = scan, DwFlags = 0 }
+                        }
+                    },
+                    new INPUT
+                    {
+                        Type = INPUT_KEYBOARD,
+                        Union = new InputUnion
+                        {
+                            Keyboard = new KEYBDINPUT { WVk = vk, WScan = scan, DwFlags = KEYEVENTF_KEYUP }
+                        }
+                    }
+                ]);
+            }
+            else
+            {
+                SendInputs([
+                    CreateUnicodeInput(ch, false),
+                    CreateUnicodeInput(ch, true)
+                ]);
+            }
+
+            Thread.Sleep(safeDelay);
+        }
+    }
+
+    public UnlockResult ExecuteUnlockSequence(
+        string? password,
+        bool pressEnter,
+        bool useSas,
+        Func<string> getDesktopState,
+        Action? ensureDesktop = null,
+        Action? wakeDisplay = null,
+        Func<bool>? sendSas = null,
+        Action<IReadOnlyList<string>>? sendKeyCombo = null,
+        Action<string, int>? typePassword = null,
+        Action<int, int>? moveRelative = null,
+        Action<int>? sleep = null)
+    {
+        var wake = wakeDisplay ?? Win32Desktop.WakeDisplay;
+        var sas = sendSas ?? Win32Desktop.TrySendSas;
+        var keys = sendKeyCombo ?? SendKeyCombo;
+        var type = typePassword ?? TypePasswordSlow;
+        var move = moveRelative ?? MoveRelative;
+        var wait = sleep ?? Thread.Sleep;
+
+        if (string.Equals(getDesktopState(), "default", StringComparison.OrdinalIgnoreCase))
+        {
+            wake();
+            move(1, 0);
+            move(-1, 0);
+            return new UnlockResult(true, "already_unlocked", "ПК уже разблокирован (экран разбужен)");
+        }
+
+        ensureDesktop?.Invoke();
+        wake();
+        move(1, 0);
+        move(-1, 0);
+        wait(250);
+        ensureDesktop?.Invoke();
+
+        if (useSas)
+            sas();
+        else
+            keys(["space"]);
+
+        wait(900);
+        ensureDesktop?.Invoke();
+
+        if (string.IsNullOrEmpty(password))
+            return new UnlockResult(true, "woken", "Экран блокировки разбужен");
+
+        keys(["ctrl", "a"]);
+        wait(50);
+        keys(["backspace"]);
+        wait(80);
+
+        type(password, 25);
+
+        if (pressEnter)
+        {
+            wait(150);
+            keys(["enter"]);
+        }
+
+        for (int i = 0; i < 10; i++)
+        {
+            wait(250);
+            ensureDesktop?.Invoke();
+            if (string.Equals(getDesktopState(), "default", StringComparison.OrdinalIgnoreCase))
+                return new UnlockResult(true, "unlocked", "ПК разблокирован!");
+        }
+
+        return new UnlockResult(
+            true,
+            "submitted",
+            "Пароль отправлен (если экран не открылся — проверьте пароль/PIN или раскладку)");
     }
 
     public void SendKeyCombo(IReadOnlyList<string> keys)

@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class ServerPrefs {
@@ -17,6 +18,7 @@ public final class ServerPrefs {
     private static final int DEFAULT_PORT = 8765;
 
     private static final Pattern IPV4_ONLY = Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
+    private static final Pattern FIRST_URL = Pattern.compile("https?://[^\\s<>\"'\\)]+");
 
     public static final class SavedServer {
         public final String name;
@@ -109,6 +111,15 @@ public final class ServerPrefs {
         } catch (Exception ignored) {
         }
         prefs.edit().putString(KEY_SAVED, arr.toString()).apply();
+    }
+
+    public static String extractFirstUrl(String text) {
+        if (text == null) return "";
+        Matcher m = FIRST_URL.matcher(text);
+        if (m.find()) {
+            return m.group();
+        }
+        return text.trim();
     }
 
     public static String normalizeUrl(String raw) {

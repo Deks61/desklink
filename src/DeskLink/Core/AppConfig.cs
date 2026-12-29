@@ -14,9 +14,23 @@ public sealed class AppConfig
     public int DefaultScreenQuality { get; set; } = 65;
     public double DefaultScreenScale { get; set; } = 0.75;
     public bool Paused { get; set; }
+    public string MachineId { get; set; } = string.Empty;
+    public string TelegramBotToken { get; set; } = string.Empty;
+    public string TelegramChatId { get; set; } = string.Empty;
+    public bool TelegramNotifyOnStart { get; set; }
+    public bool TelegramIncludeQuickLogin { get; set; }
 
     public static string GeneratePin() =>
         RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
+
+    public static string GenerateMachineId() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+
+    public static string GetProgramDataConfigPath() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "DeskLink",
+            "config.json");
 
     public static string GetDefaultSharedDirectory() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DeskLink");
@@ -32,7 +46,12 @@ public sealed class AppConfig
         DefaultScreenFps = DefaultScreenFps,
         DefaultScreenQuality = DefaultScreenQuality,
         DefaultScreenScale = DefaultScreenScale,
-        Paused = Paused
+        Paused = Paused,
+        MachineId = MachineId,
+        TelegramBotToken = TelegramBotToken,
+        TelegramChatId = TelegramChatId,
+        TelegramNotifyOnStart = TelegramNotifyOnStart,
+        TelegramIncludeQuickLogin = TelegramIncludeQuickLogin
     };
 
     public void Normalize()
@@ -53,6 +72,11 @@ public sealed class AppConfig
         DefaultScreenFps = Math.Clamp(DefaultScreenFps, 1, 30);
         DefaultScreenQuality = Math.Clamp(DefaultScreenQuality, 20, 95);
         DefaultScreenScale = Math.Clamp(DefaultScreenScale, 0.25, 1.0);
+        MachineId = (MachineId ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(MachineId))
+            MachineId = GenerateMachineId();
+        TelegramBotToken = (TelegramBotToken ?? string.Empty).Trim();
+        TelegramChatId = (TelegramChatId ?? string.Empty).Trim();
     }
 
     public static bool IsValidPin(string? pin)

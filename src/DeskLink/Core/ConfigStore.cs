@@ -68,6 +68,7 @@ public sealed class ConfigStore
                     bool changed = parsed.Port is < 1024 or > 65535
                         || !AppConfig.IsValidPin(parsed.PinCode)
                         || string.IsNullOrWhiteSpace(parsed.SharedDirectory)
+                        || string.IsNullOrWhiteSpace(parsed.MachineId)
                         || parsed.TunnelProvider is not ("localhost.run" or "cloudflared");
 
                     parsed.Normalize();

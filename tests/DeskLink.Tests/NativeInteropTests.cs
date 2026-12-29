@@ -46,4 +46,70 @@ public sealed class NativeInteropTests
         Assert.NotNull(endpoints);
         Assert.All(endpoints, e => Assert.StartsWith("http://", e.Url));
     }
+
+    [Fact]
+    public void Win32Desktop_EnumMonitors_AndDesktopState_Work()
+    {
+        var monitors = Win32Desktop.EnumMonitors();
+        Assert.NotEmpty(monitors);
+        Assert.True(monitors[0].Width > 0 && monitors[0].Height > 0);
+
+        string state = Win32Desktop.GetNormalizedDesktopState();
+        Assert.Contains(state, new[] { "default", "lockscreen", "unknown" });
+        Assert.Equal("lockscreen", Win32Desktop.NormalizeDesktopState("Winlogon"));
+        Assert.Equal("lockscreen", Win32Desktop.NormalizeDesktopState("Screen-saver"));
+        Assert.Equal("default", Win32Desktop.NormalizeDesktopState("Default"));
+    }
+
+    [Fact]
+    public void ExecuteUnlockSequence_DoesNotTypePassword_WhenAlreadyUnlocked()
+    {
+        var input = new InputService();
+        bool typed = false;
+        var res = input.ExecuteUnlockSequence(
+            "SuperSecret123",
+            pressEnter: true,
+            useSas: true,
+            getDesktopState: () => "default",
+            wakeDisplay: () => { },
+            sendSas: () => true,
+            sendKeyCombo: _ => { },
+            typePassword: (_, _) => typed = true,
+            moveRelative: (_, _) => { },
+            sleep: _ => { });
+
+        Assert.True(res.Ok);
+        Assert.Equal("already_unlocked", res.State);
+        Assert.False(typed);
+    }
+
+    [Fact]
+    public void ExecuteUnlockSequence_TypesAndUnlocks_WhenTransitioningFromLockscreen()
+    {
+        var input = new InputService();
+        int pollCount = 0;
+        string? typedPassword = null;
+        var keys = new List<string>();
+        bool sasSent = false;
+
+        var res = input.ExecuteUnlockSequence(
+            "1234",
+            pressEnter: true,
+            useSas: true,
+            getDesktopState: () => (++pollCount >= 4 ? "default" : "lockscreen"),
+            wakeDisplay: () => { },
+            sendSas: () => { sasSent = true; return true; },
+            sendKeyCombo: k => keys.Add(string.Join("+", k)),
+            typePassword: (p, _) => typedPassword = p,
+            moveRelative: (_, _) => { },
+            sleep: _ => { });
+
+        Assert.True(res.Ok);
+        Assert.Equal("unlocked", res.State);
+        Assert.True(sasSent);
+        Assert.Equal("1234", typedPassword);
+        Assert.Contains("ctrl+a", keys);
+        Assert.Contains("backspace", keys);
+        Assert.Contains("enter", keys);
+    }
 }

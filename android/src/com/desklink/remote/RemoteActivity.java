@@ -28,6 +28,7 @@ public final class RemoteActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
     private ServerPrefs prefs;
+    private SecretStore secretStore;
     private WebView webView;
     private View loadingOverlay;
     private View errorOverlay;
@@ -42,6 +43,7 @@ public final class RemoteActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new ServerPrefs(this);
+        secretStore = new SecretStore(this);
 
         currentUrl = getIntent().getStringExtra(ConnectActivity.EXTRA_TARGET_URL);
         if (currentUrl == null || currentUrl.isEmpty()) {
@@ -67,7 +69,7 @@ public final class RemoteActivity extends Activity {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
-        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.2.0");
+        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.3.0");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -233,6 +235,36 @@ public final class RemoteActivity extends Activity {
         @JavascriptInterface
         public void openServerPicker() {
             runOnUiThread(RemoteActivity.this::openServerPicker);
+        }
+
+        @JavascriptInterface
+        public void saveTrustedToken(String machineId, String token) {
+            secretStore.saveTrustedToken(machineId, token);
+        }
+
+        @JavascriptInterface
+        public String getTrustedToken(String machineId) {
+            return secretStore.getTrustedToken(machineId);
+        }
+
+        @JavascriptInterface
+        public void clearTrustedToken(String machineId) {
+            secretStore.clearTrustedToken(machineId);
+        }
+
+        @JavascriptInterface
+        public void saveUnlockConfig(String machineId, String json) {
+            secretStore.saveUnlockConfig(machineId, json);
+        }
+
+        @JavascriptInterface
+        public String getUnlockConfig(String machineId) {
+            return secretStore.getUnlockConfig(machineId);
+        }
+
+        @JavascriptInterface
+        public void clearUnlockConfig(String machineId) {
+            secretStore.clearUnlockConfig(machineId);
         }
     }
 }

@@ -813,5 +813,59 @@ input[type="text"]:focus, textarea:focus, select:focus { border-color: var(--acc
 }
 .sheet-card h3 { margin: 0 0 6px; font-size: 1.12rem; }
 .modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.modal-actions-3 { display: grid; grid-template-columns: 0.9fr 1fr 1.2fr; gap: 8px; margin-top: 16px; }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sheetUp { from { transform: translateY(100%); opacity: 0.5; } to { transform: translateY(0); opacity: 1; } }
+
+/* Lockscreen banner & unlock modal */
+.lockscreen-banner {
+  margin: 0 12px 6px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 196, 87, 0.35);
+  background: rgba(38, 28, 12, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lock-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffd37b;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.lock-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lock-banner-actions .btn-primary { flex: 1; }
+.btn-sm { padding: 8px 11px; font-size: 0.82rem; border-radius: 12px; }
+.sas-chip { color: #ffd37b !important; border-color: rgba(255, 196, 87, 0.4) !important; }
+.unlock-btn-row { display: grid; grid-template-columns: 1.7fr 1fr; gap: 8px; }
+.pwd-input-wrap { display: flex; gap: 8px; margin-bottom: 12px; }
+.pwd-input-wrap input {
+  flex: 1;
+  background: rgba(12, 17, 28, 0.85);
+  border: 1px solid var(--border-hi);
+  border-radius: 12px;
+  color: var(--text);
+  padding: 11px 12px;
+  font-size: 0.96rem;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 2px;
+  font-size: 0.88rem;
+  color: var(--text);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.toggle-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: #38d9a9;
+}

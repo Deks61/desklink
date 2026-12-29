@@ -41,6 +41,12 @@ public final class ConnectActivity extends Activity {
         prefs = new ServerPrefs(this);
 
         boolean skipAuto = getIntent().getBooleanExtra(EXTRA_SKIP_AUTO, false);
+        String sharedUrl = handleIncomingShare(getIntent());
+        if (!sharedUrl.isEmpty()) {
+            openRemote(sharedUrl, "");
+            return;
+        }
+
         String lastUrl = prefs.getLastUrl();
         if (!skipAuto && prefs.isAutoConnect() && !lastUrl.isEmpty()) {
             openRemote(lastUrl, "");
@@ -87,6 +93,25 @@ public final class ConnectActivity extends Activity {
 
         renderSavedServers();
         startLanScan();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String sharedUrl = handleIncomingShare(intent);
+        if (!sharedUrl.isEmpty()) {
+            openRemote(sharedUrl, "");
+        }
+    }
+
+    private String handleIncomingShare(Intent intent) {
+        if (intent == null) return "";
+        if (!Intent.ACTION_SEND.equals(intent.getAction())) return "";
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (text == null || text.trim().isEmpty()) return "";
+        String extracted = ServerPrefs.extractFirstUrl(text);
+        return ServerPrefs.normalizeUrl(extracted);
     }
 
     @Override
@@ -233,7 +258,7 @@ public final class ConnectActivity extends Activity {
             Toast.makeText(this, "В буфере нет ссылки", Toast.LENGTH_SHORT).show();
             return;
         }
-        String text = data.getItemAt(0).getText().toString().trim();
+        String text = ServerPrefs.extractFirstUrl(data.getItemAt(0).getText().toString());
         etUrl.setText(text);
         connectFromInput();
     }

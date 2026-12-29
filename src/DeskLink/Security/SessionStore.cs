@@ -123,4 +123,28 @@ public sealed class SessionStore
             File.Move(tmp, StorePath, overwrite: true);
         }
     }
+
+    public static int MergeSessionFiles(string sourceConfigPath, string targetConfigPath, DateTimeOffset now)
+    {
+        var source = new SessionStore(sourceConfigPath);
+        var target = new SessionStore(targetConfigPath);
+
+        var merged = new Dictionary<string, PersistedSession>(StringComparer.Ordinal);
+        foreach (var item in target.Load(now))
+            merged[item.TokenHash] = item;
+
+        foreach (var item in source.Load(now))
+        {
+            if (!merged.TryGetValue(item.TokenHash, out var existing) || item.LastSeenAt >= existing.LastSeenAt)
+                merged[item.TokenHash] = item;
+        }
+
+        var ordered = merged.Values
+            .Where(s => s.ExpiresAt > now)
+            .OrderByDescending(s => s.LastSeenAt)
+            .ToArray();
+
+        target.Save(ordered);
+        return ordered.Length;
+    }
 }

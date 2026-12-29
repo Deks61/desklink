@@ -1,10 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
-using DeskLink.Core;
 using DeskLink.Native;
-using DeskLink.Network;
-using DeskLink.Security;
-using DeskLink.Server;
 using WinForms = System.Windows.Forms;
 using WpfApp = System.Windows.Application;
 
@@ -12,30 +8,18 @@ namespace DeskLink.UI;
 
 public sealed class TrayController : IDisposable
 {
-    private readonly ConfigStore _configStore;
-    private readonly AuthService _authService;
-    private readonly TunnelManager _tunnelManager;
-    private readonly WebHostRunner _webHost;
     private readonly WpfApp _wpfApp;
     private readonly Icon _appIcon;
     private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly WinForms.ToolStripMenuItem _pauseItem;
     private readonly WinForms.ToolStripMenuItem _autoStartItem;
     private readonly MainWindow _mainWindow;
+    private IDeskLinkController _controller;
     private bool _disposed;
 
-    public TrayController(
-        ConfigStore configStore,
-        AuthService authService,
-        TunnelManager tunnelManager,
-        WebHostRunner webHost,
-        WpfApp wpfApp,
-        int port)
+    public TrayController(IDeskLinkController controller, WpfApp wpfApp)
     {
-        _configStore = configStore;
-        _authService = authService;
-        _tunnelManager = tunnelManager;
-        _webHost = webHost;
+        _controller = controller;
         _wpfApp = wpfApp;
         _appIcon = AppIconFactory.CreateIcon(64);
 
@@ -44,13 +28,13 @@ public sealed class TrayController : IDisposable
         openItem.Font = new Font(openItem.Font, FontStyle.Bold);
         openItem.Click += (_, _) => _wpfApp.Dispatcher.BeginInvoke(ShowMainWindow);
 
-        _pauseItem = new WinForms.ToolStripMenuItem("Пауза доступа") { Checked = _authService.IsPaused };
-        _pauseItem.Click += (_, _) => _authService.SetPaused(!_authService.IsPaused);
+        _pauseItem = new WinForms.ToolStripMenuItem("Пауза доступа") { Checked = _controller.IsPaused };
+        _pauseItem.Click += (_, _) => _controller.SetPaused(!_controller.IsPaused);
 
         var folderItem = new WinForms.ToolStripMenuItem("Открыть папку обмена");
         folderItem.Click += (_, _) =>
         {
-            string dir = _configStore.GetSnapshot().SharedDirectory;
+            string dir = _controller.GetConfigSnapshot().SharedDirectory;
             Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
         };
@@ -78,34 +62,53 @@ public sealed class TrayController : IDisposable
         _notifyIcon = new WinForms.NotifyIcon
         {
             Icon = _appIcon,
-            Text = $"DeskLink (порт {port})",
+            Text = FormatTrayText(),
             ContextMenuStrip = menu,
             Visible = true
         };
         _notifyIcon.DoubleClick += (_, _) => _wpfApp.Dispatcher.BeginInvoke(ShowMainWindow);
 
-        _mainWindow = new MainWindow(configStore, authService, tunnelManager, port);
-        _authService.StateChanged += OnAuthStateChanged;
+        _mainWindow = new MainWindow(_controller, SwitchController);
+        _controller.StateChanged += OnStateChanged;
 
         ShowMainWindow();
 
-        if (_configStore.GetSnapshot().AutoStartTunnel)
+        if (!_controller.IsServiceMode && _controller.GetConfigSnapshot().AutoStartTunnel)
         {
-            _ = _tunnelManager.StartAsync(_configStore.GetSnapshot().TunnelProvider, port);
+            _ = _controller.StartTunnelAsync(_controller.GetConfigSnapshot().TunnelProvider);
         }
     }
 
-    private void OnAuthStateChanged()
+    private void SwitchController(IDeskLinkController nextController)
+    {
+        if (_disposed)
+            return;
+
+        _controller.StateChanged -= OnStateChanged;
+        _controller.Dispose();
+        _controller = nextController;
+        _controller.StateChanged += OnStateChanged;
+        OnStateChanged();
+    }
+
+    private void OnStateChanged()
     {
         _wpfApp.Dispatcher.BeginInvoke(() =>
         {
             if (_disposed)
                 return;
-            _pauseItem.Checked = _authService.IsPaused;
-            _notifyIcon.Text = _authService.IsPaused
-                ? "DeskLink (пауза)"
-                : $"DeskLink (порт {_webHost.Port})";
+            _pauseItem.Checked = _controller.IsPaused;
+            _notifyIcon.Text = FormatTrayText();
         });
+    }
+
+    private string FormatTrayText()
+    {
+        if (_controller.IsPaused)
+            return "DeskLink (пауза)";
+        return _controller.IsServiceMode
+            ? $"DeskLink · Служба (:{_controller.Port})"
+            : $"DeskLink (порт {_controller.Port})";
     }
 
     private void ShowMainWindow()
@@ -127,21 +130,12 @@ public sealed class TrayController : IDisposable
             return;
         _disposed = true;
 
-        _authService.StateChanged -= OnAuthStateChanged;
+        _controller.StateChanged -= OnStateChanged;
         _notifyIcon.Visible = false;
         _mainWindow.AllowClose();
         _mainWindow.Close();
 
-        _tunnelManager.Dispose();
-        try
-        {
-            _webHost.StopAsync().GetAwaiter().GetResult();
-        }
-        catch
-        {
-            // Ignore shutdown errors.
-        }
-
+        _controller.Dispose();
         _notifyIcon.Dispose();
         _appIcon.Dispose();
     }
