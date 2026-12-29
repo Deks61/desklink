@@ -51,7 +51,19 @@ public sealed class LocalDesktopBridge : IDesktopBridge
     public PowerTimerState GetTimerState() => _power.GetTimerState();
 
     public Task<UnlockResult> UnlockAsync(string? password, bool pressEnter, bool useSas, CancellationToken ct = default) =>
-        Task.Run(() => _input.ExecuteUnlockSequence(password, pressEnter, useSas, Win32Desktop.GetNormalizedDesktopState), ct);
+        Task.Run(() =>
+        {
+            string state = GetDesktopState();
+            if (!string.Equals(state, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                return new UnlockResult(
+                    false,
+                    "service_required",
+                    "На ПК не включена «Служба Windows» — без неё Windows блокирует ввод пароля на экране блокировки. Откройте Настройки DeskLink на ПК и нажмите «Установить службу».");
+            }
+
+            return _input.ExecuteUnlockSequence(password, pressEnter, useSas, GetDesktopState);
+        }, ct);
 
     public bool SendSas() => Win32Desktop.TrySendSas();
 

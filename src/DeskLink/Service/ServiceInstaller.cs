@@ -439,10 +439,12 @@ public static class ServiceInstaller
         if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
             return (false, "Не удалось определить путь к DeskLink.exe.");
 
+        string safeConfigPath = (configPath ?? string.Empty).TrimEnd('\\');
+        string safeSharedDir = (sharedDir ?? string.Empty).TrimEnd('\\');
         string resultFile = Path.Combine(Path.GetTempPath(), $"desklink-svc-{Guid.NewGuid():N}.txt");
         string args = install
-            ? $"--install-service --source-config \"{configPath}\" --user-downloads \"{sharedDir}\" --result-file \"{resultFile}\""
-            : $"--uninstall-service --target-config \"{configPath}\" --result-file \"{resultFile}\"";
+            ? $"--install-service --source-config \"{safeConfigPath}\" --user-downloads \"{safeSharedDir}\" --result-file \"{resultFile}\""
+            : $"--uninstall-service --target-config \"{safeConfigPath}\" --result-file \"{resultFile}\"";
 
         try
         {

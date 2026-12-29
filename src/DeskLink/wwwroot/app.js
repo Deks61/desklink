@@ -11,6 +11,7 @@
     authenticated: false,
     machineId: '',
     desktopState: 'unknown',
+    serviceMode: false,
     activeTab: 'remote',
     pinBuffer: '',
     lockTimer: null,
@@ -44,7 +45,7 @@
   }
 
   let toastTimer = null;
-  function toast(msg, isError = false) {
+  function toast(msg, isError = false, durationMs = 2600) {
     const el = $('toast');
     el.textContent = msg;
     el.classList.toggle('err', isError);
@@ -53,7 +54,7 @@
     void el.offsetWidth;
     el.style.animation = '';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), durationMs);
   }
 
   async function api(path, options = {}) {
@@ -1194,6 +1195,14 @@
     badge.style.color = cfg.password ? '#38d9a9' : '';
   }
 
+  function applyServiceMode(isSvc) {
+    state.serviceMode = !!isSvc;
+    const cardWarn = $('unlock-service-warn');
+    const bannerWarn = $('banner-service-warn');
+    if (cardWarn) cardWarn.classList.toggle('hidden', state.serviceMode);
+    if (bannerWarn) bannerWarn.classList.toggle('hidden', state.serviceMode);
+  }
+
   function applyDesktopState(deskState) {
     if (!deskState) return;
     state.desktopState = deskState;
@@ -1239,8 +1248,10 @@
       if (data.state === 'unlocked' || data.state === 'already_unlocked') {
         applyDesktopState('default');
         toast(data.message || 'ПК разблокирован!');
+      } else if (data.state === 'service_required' || data.state === 'input_blocked') {
+        toast(data.message || 'Требуется Служба Windows на ПК', true, 5000);
       } else {
-        toast(data.message || 'Команда отправлена', !data.ok);
+        toast(data.message || 'Команда отправлена', !data.ok, data.ok ? 3000 : 4500);
       }
     } catch {}
   }
@@ -1305,6 +1316,7 @@
         state.machineId = data.machineId;
         updateUnlockBadge();
       }
+      if (typeof data.serviceMode === 'boolean') applyServiceMode(data.serviceMode);
       if (data.desktopState) applyDesktopState(data.desktopState);
       if (data.audio) applyAudioUi(data.audio.volume, data.audio.muted);
       if (data.powerTimer) applyPowerTimer(data.powerTimer);
@@ -1333,6 +1345,7 @@
       const resp = await fetch('/api/auth/status', { credentials: 'same-origin' });
       const data = await resp.json();
       if (data.machineId) state.machineId = data.machineId;
+      if (typeof data.serviceMode === 'boolean') applyServiceMode(data.serviceMode);
       if (data.authenticated) {
         showAppShell(data.machineName, data.machineId);
       } else if (!data.paused && data.machineId && await tryResumeTrustedSession(data.machineId)) {

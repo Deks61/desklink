@@ -145,8 +145,23 @@ public static class Win32Desktop
 
     public static string GetNormalizedDesktopState()
     {
-        string raw = GetInputDesktopName();
-        return NormalizeDesktopState(raw);
+        IntPtr hDesk = OpenInputDesktopSafe();
+        if (hDesk == IntPtr.Zero)
+        {
+            int err = Marshal.GetLastWin32Error();
+            // In an interactive user process, ACCESS_DENIED (5) means the active input desktop
+            // is a protected Secure Desktop (Winlogon / Lock Screen / UAC).
+            return err == 5 ? "lockscreen" : "unknown";
+        }
+
+        try
+        {
+            return NormalizeDesktopState(GetDesktopObjectName(hDesk));
+        }
+        finally
+        {
+            CloseDesktop(hDesk);
+        }
     }
 
     public static string NormalizeDesktopState(string? rawName)

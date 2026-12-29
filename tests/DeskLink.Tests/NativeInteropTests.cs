@@ -74,7 +74,7 @@ public sealed class NativeInteropTests
             wakeDisplay: () => { },
             sendSas: () => true,
             sendKeyCombo: _ => { },
-            typePassword: (_, _) => typed = true,
+            typePassword: (_, _) => { typed = true; return true; },
             moveRelative: (_, _) => { },
             sleep: _ => { });
 
@@ -100,7 +100,7 @@ public sealed class NativeInteropTests
             wakeDisplay: () => { },
             sendSas: () => { sasSent = true; return true; },
             sendKeyCombo: k => keys.Add(string.Join("+", k)),
-            typePassword: (p, _) => typedPassword = p,
+            typePassword: (p, _) => { typedPassword = p; return true; },
             moveRelative: (_, _) => { },
             sleep: _ => { });
 
@@ -111,5 +111,25 @@ public sealed class NativeInteropTests
         Assert.Contains("ctrl+a", keys);
         Assert.Contains("backspace", keys);
         Assert.Contains("enter", keys);
+    }
+
+    [Fact]
+    public void ExecuteUnlockSequence_ReturnsInputBlocked_WhenSendInputFails()
+    {
+        var input = new InputService();
+        var res = input.ExecuteUnlockSequence(
+            "1234",
+            pressEnter: true,
+            useSas: false,
+            getDesktopState: () => "lockscreen",
+            wakeDisplay: () => { },
+            sendSas: () => false,
+            sendKeyCombo: _ => { },
+            typePassword: (_, _) => false,
+            moveRelative: (_, _) => { },
+            sleep: _ => { });
+
+        Assert.False(res.Ok);
+        Assert.Equal("input_blocked", res.State);
     }
 }

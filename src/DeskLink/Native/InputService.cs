@@ -207,22 +207,24 @@ public sealed class InputService
             SendInputs(batch.ToArray());
     }
 
-    public void TypePasswordSlow(string password, int delayMs = 25)
+    public bool TypePasswordSlow(string password, int delayMs = 35)
     {
         if (string.IsNullOrEmpty(password))
-            return;
+            return true;
 
+        bool allOk = true;
         int safeDelay = Math.Clamp(delayMs, 5, 150);
         foreach (char ch in password)
         {
             if (ch is '\r' or '\n')
                 continue;
 
+            bool sent;
             if (ch is >= '0' and <= '9')
             {
                 ushort vk = ch;
                 ushort scan = (ushort)MapVirtualKeyW(vk, 0);
-                SendInputs([
+                sent = SendInputs([
                     new INPUT
                     {
                         Type = INPUT_KEYBOARD,
@@ -243,14 +245,19 @@ public sealed class InputService
             }
             else
             {
-                SendInputs([
+                sent = SendInputs([
                     CreateUnicodeInput(ch, false),
                     CreateUnicodeInput(ch, true)
                 ]);
             }
 
+            if (!sent)
+                allOk = false;
+
             Thread.Sleep(safeDelay);
         }
+
+        return allOk;
     }
 
     public UnlockResult ExecuteUnlockSequence(
@@ -262,9 +269,10 @@ public sealed class InputService
         Action? wakeDisplay = null,
         Func<bool>? sendSas = null,
         Action<IReadOnlyList<string>>? sendKeyCombo = null,
-        Action<string, int>? typePassword = null,
+        Func<string, int, bool>? typePassword = null,
         Action<int, int>? moveRelative = null,
-        Action<int>? sleep = null)
+        Action<int>? sleep = null,
+        Action<string>? log = null)
     {
         var wake = wakeDisplay ?? Win32Desktop.WakeDisplay;
         var sas = sendSas ?? Win32Desktop.TrySendSas;
@@ -273,7 +281,10 @@ public sealed class InputService
         var move = moveRelative ?? MoveRelative;
         var wait = sleep ?? Thread.Sleep;
 
-        if (string.Equals(getDesktopState(), "default", StringComparison.OrdinalIgnoreCase))
+        string initialState = getDesktopState();
+        log?.Invoke($"Unlock requested: desktopBefore={initialState}, hasPwd={!string.IsNullOrEmpty(password)}, pwdLen={password?.Length ?? 0}, pressEnter={pressEnter}, useSas={useSas}");
+
+        if (string.Equals(initialState, "default", StringComparison.OrdinalIgnoreCase))
         {
             wake();
             move(1, 0);
@@ -289,11 +300,16 @@ public sealed class InputService
         ensureDesktop?.Invoke();
 
         if (useSas)
-            sas();
+        {
+            bool sasOk = sas();
+            log?.Invoke($"Unlock SAS sent={sasOk}");
+        }
         else
+        {
             keys(["space"]);
+        }
 
-        wait(900);
+        wait(1000);
         ensureDesktop?.Invoke();
 
         if (string.IsNullOrEmpty(password))
@@ -304,11 +320,19 @@ public sealed class InputService
         keys(["backspace"]);
         wait(80);
 
-        type(password, 25);
+        bool typedOk = type(password, 35);
+        if (!typedOk)
+        {
+            log?.Invoke("Unlock aborted/failed: SendInput blocked by OS.");
+            return new UnlockResult(
+                false,
+                "input_blocked",
+                "Windows заблокировала ввод на экране блокировки. Убедитесь, что установлена Служба Windows в Настройках на ПК.");
+        }
 
         if (pressEnter)
         {
-            wait(150);
+            wait(180);
             keys(["enter"]);
         }
 
@@ -317,9 +341,14 @@ public sealed class InputService
             wait(250);
             ensureDesktop?.Invoke();
             if (string.Equals(getDesktopState(), "default", StringComparison.OrdinalIgnoreCase))
+            {
+                log?.Invoke("Unlock finished: desktopAfter=default (unlocked)");
                 return new UnlockResult(true, "unlocked", "ПК разблокирован!");
+            }
         }
 
+        string afterState = getDesktopState();
+        log?.Invoke($"Unlock finished: desktopAfter={afterState} (submitted)");
         return new UnlockResult(
             true,
             "submitted",
@@ -357,11 +386,11 @@ public sealed class InputService
     private static void SendMouse(int dx, int dy, uint mouseData, uint flags) =>
         SendInputs([CreateMouseInput(dx, dy, mouseData, flags)]);
 
-    private static void SendInputs(INPUT[] inputs)
+    private static bool SendInputs(INPUT[] inputs)
     {
         if (inputs.Length == 0)
-            return;
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            return true;
+        return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) == inputs.Length;
     }
 
     private static INPUT CreateMouseInput(int dx, int dy, uint mouseData, uint flags) =>
@@ -388,6 +417,7 @@ public sealed class InputService
         if (extended)
             flags |= KEYEVENTF_EXTENDEDKEY;
 
+        ushort scan = (ushort)MapVirtualKeyW(vk, 0);
         return new INPUT
         {
             Type = INPUT_KEYBOARD,
@@ -396,6 +426,7 @@ public sealed class InputService
                 Keyboard = new KEYBDINPUT
                 {
                     WVk = vk,
+                    WScan = scan,
                     DwFlags = flags
                 }
             }

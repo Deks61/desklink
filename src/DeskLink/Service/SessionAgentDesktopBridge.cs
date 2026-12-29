@@ -301,18 +301,31 @@ internal sealed class SessionAgentDesktopBridge : IDesktopBridge
 
         try
         {
-            EnsureAgentRunning();
-            var pipe = EnsureCtrlPipe();
-            if (pipe is null || _ctrlWriter is null || _ctrlReader is null)
-                return null;
-
             string json = JsonSerializer.Serialize(payload, JsonOptions);
-            _ctrlWriter.WriteLine(json);
-            return _ctrlReader.ReadLine();
-        }
-        catch
-        {
-            ResetCtrlPipe();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    EnsureAgentRunning();
+                    var pipe = EnsureCtrlPipe();
+                    if (pipe is null || _ctrlWriter is null || _ctrlReader is null)
+                    {
+                        ResetCtrlPipe();
+                        continue;
+                    }
+
+                    _ctrlWriter.WriteLine(json);
+                    string? line = _ctrlReader.ReadLine();
+                    if (line is not null)
+                        return line;
+
+                    ResetCtrlPipe();
+                }
+                catch
+                {
+                    ResetCtrlPipe();
+                }
+            }
             return null;
         }
         finally
@@ -330,7 +343,7 @@ internal sealed class SessionAgentDesktopBridge : IDesktopBridge
         try
         {
             var client = new NamedPipeClientStream(".", _pipeBaseName + "_ctrl", PipeDirection.InOut, PipeOptions.None);
-            client.Connect(1200);
+            client.Connect(3000);
             _ctrlPipe = client;
             _ctrlReader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
             _ctrlWriter = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };

@@ -132,7 +132,15 @@ internal sealed class ServiceDeskLinkController : IDeskLinkController
 
     public ServiceDeskLinkController()
     {
-        _snapshot = ServiceControlClient.GetStatus() ?? CreateEmptySnapshot();
+        ServiceStatusSnapshot? initial = null;
+        for (int i = 0; i < 10; i++)
+        {
+            initial = ServiceControlClient.GetStatus(600);
+            if (initial is not null)
+                break;
+            Thread.Sleep(250);
+        }
+        _snapshot = initial ?? CreateEmptySnapshot();
         _pollTimer = new Timer(_ => PollInternal(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
     }
 

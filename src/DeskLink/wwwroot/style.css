@@ -842,6 +842,15 @@ input[type="text"]:focus, textarea:focus, select:focus { border-color: var(--acc
   gap: 8px;
 }
 .lock-banner-actions .btn-primary { flex: 1; }
+.service-warn-note {
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #ffd37b;
+  background: rgba(255, 196, 87, 0.12);
+  border: 1px solid rgba(255, 196, 87, 0.3);
+  border-radius: 10px;
+  padding: 7px 10px;
+}
 .btn-sm { padding: 8px 11px; font-size: 0.82rem; border-radius: 12px; }
 .sas-chip { color: #ffd37b !important; border-color: rgba(255, 196, 87, 0.4) !important; }
 .unlock-btn-row { display: grid; grid-template-columns: 1.7fr 1fr; gap: 8px; }

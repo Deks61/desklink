@@ -41,23 +41,27 @@ internal static class DesktopAgentServer
         if (parentPid > 0)
             StartParentWatcher(parentPid, cts);
 
+        ServiceLog.Info($"DesktopAgent started (PID={Environment.ProcessId}, parent={parentPid}, pipe={pipeBaseName})");
+
         var inputService = new InputService();
         var audioService = new AudioService();
         var clipboardService = new ClipboardService();
         var powerService = new PowerService();
 
         // Dedicated non-UI background worker thread for input / unlock / SAS / desktop state.
-        var inputQueue = new BlockingCollection<Action>(boundedCapacity: 256);
+        // The ensureDesktop delegate updates THIS thread's desktop handle without prematurely closing it.
+        var inputQueue = new BlockingCollection<Action<Action>>(boundedCapacity: 256);
         var inputThread = new Thread(() =>
         {
             IntPtr hDesk = IntPtr.Zero;
             string deskName = string.Empty;
+            Action ensureDesktop = () => Win32Desktop.EnsureCurrentThreadOnInputDesktop(ref hDesk, ref deskName);
             try
             {
                 foreach (var job in inputQueue.GetConsumingEnumerable(cts.Token))
                 {
-                    Win32Desktop.EnsureCurrentThreadOnInputDesktop(ref hDesk, ref deskName);
-                    try { job(); } catch { }
+                    ensureDesktop();
+                    try { job(ensureDesktop); } catch { }
                 }
             }
             catch (OperationCanceledException) { }
@@ -173,7 +177,7 @@ internal static class DesktopAgentServer
 
     private static async Task RunCtrlPipeLoopAsync(
         string pipeName,
-        BlockingCollection<Action> inputQueue,
+        BlockingCollection<Action<Action>> inputQueue,
         InputService inputService,
         AudioService audioService,
         ClipboardService clipboardService,
@@ -223,7 +227,7 @@ internal static class DesktopAgentServer
 
     private static async Task<string> HandleCtrlCommandAsync(
         string jsonLine,
-        BlockingCollection<Action> inputQueue,
+        BlockingCollection<Action<Action>> inputQueue,
         InputService inputService,
         AudioService audioService,
         ClipboardService clipboardService,
@@ -355,24 +359,14 @@ internal static class DesktopAgentServer
                     bool pressEnter = !root.TryGetProperty("pressEnter", out var e1) || e1.GetBoolean();
                     bool useSas = root.TryGetProperty("useSas", out var s1) && s1.GetBoolean();
 
-                    var result = await RunOnInputAsync(inputQueue, () =>
-                    {
-                        IntPtr localH = IntPtr.Zero;
-                        string localName = string.Empty;
-                        try
-                        {
-                            return inputService.ExecuteUnlockSequence(
-                                password,
-                                pressEnter,
-                                useSas,
-                                Win32Desktop.GetNormalizedDesktopState,
-                                () => Win32Desktop.EnsureCurrentThreadOnInputDesktop(ref localH, ref localName));
-                        }
-                        finally
-                        {
-                            Win32Desktop.ReleaseDesktopHandle(ref localH, ref localName);
-                        }
-                    });
+                    var result = await RunOnInputAsync(inputQueue, ensureDesktop =>
+                        inputService.ExecuteUnlockSequence(
+                            password,
+                            pressEnter,
+                            useSas,
+                            Win32Desktop.GetNormalizedDesktopState,
+                            ensureDesktop,
+                            log: ServiceLog.Info));
                     return JsonSerializer.Serialize(result, JsonOptions);
                 }
 
@@ -386,22 +380,25 @@ internal static class DesktopAgentServer
         }
     }
 
-    private static void EnqueueInput(BlockingCollection<Action> queue, Action action)
+    private static void EnqueueInput(BlockingCollection<Action<Action>> queue, Action action)
     {
-        if (!queue.TryAdd(action))
+        if (!queue.TryAdd(_ => action()))
         {
             // Drop oldest motion spam if overloaded.
         }
     }
 
-    private static Task<T> RunOnInputAsync<T>(BlockingCollection<Action> queue, Func<T> func)
+    private static Task<T> RunOnInputAsync<T>(BlockingCollection<Action<Action>> queue, Func<T> func) =>
+        RunOnInputAsync(queue, _ => func());
+
+    private static Task<T> RunOnInputAsync<T>(BlockingCollection<Action<Action>> queue, Func<Action, T> func)
     {
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!queue.TryAdd(() =>
+        if (!queue.TryAdd(ensureDesktop =>
         {
             try
             {
-                tcs.TrySetResult(func());
+                tcs.TrySetResult(func(ensureDesktop));
             }
             catch (Exception ex)
             {
