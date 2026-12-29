@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using DeskLink.Core;
 using DeskLink.Native;
+using DeskLink.Network;
 using DeskLink.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -29,6 +30,7 @@ public sealed class WebHostRunner : IAsyncDisposable
     private readonly PowerService _powerService;
 
     private WebApplication? _app;
+    private UdpDiscoveryResponder? _discovery;
 
     public int Port { get; private set; }
     public bool IsRunning => _app is not null;
@@ -53,7 +55,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         _powerService = powerService;
     }
 
-    public async Task StartAsync(int port, CancellationToken ct = default)
+    public async Task StartAsync(int port, CancellationToken ct = default, bool enableDiscovery = true)
     {
         if (_app is not null)
             return;
@@ -100,10 +102,16 @@ public sealed class WebHostRunner : IAsyncDisposable
 
         await app.StartAsync(ct);
         _app = app;
+
+        if (enableDiscovery)
+            _discovery = new UdpDiscoveryResponder(port);
     }
 
     public async Task StopAsync()
     {
+        _discovery?.Dispose();
+        _discovery = null;
+
         var app = _app;
         _app = null;
         if (app is null)
@@ -128,7 +136,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         {
             ok = true,
             app = "DeskLink",
-            version = "1.1.0"
+            version = "1.2.0"
         }));
 
         app.MapGet("/pair", (HttpContext ctx) =>

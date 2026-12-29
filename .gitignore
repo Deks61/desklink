@@ -6,3 +6,4 @@ dist/
 *.suo
 *.tmp
 desklink.config.json
+android/build/

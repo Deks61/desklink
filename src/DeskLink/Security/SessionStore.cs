@@ -59,7 +59,9 @@ public sealed class SessionStore
             os = "Устройство";
 
         string browser;
-        if (ua.Contains("EdgA/", StringComparison.OrdinalIgnoreCase) || ua.Contains("EdgiOS/", StringComparison.OrdinalIgnoreCase) || ua.Contains("Edg/", StringComparison.OrdinalIgnoreCase))
+        if (ua.Contains("DeskLinkApp", StringComparison.OrdinalIgnoreCase))
+            browser = "DeskLink";
+        else if (ua.Contains("EdgA/", StringComparison.OrdinalIgnoreCase) || ua.Contains("EdgiOS/", StringComparison.OrdinalIgnoreCase) || ua.Contains("Edg/", StringComparison.OrdinalIgnoreCase))
             browser = "Edge";
         else if (ua.Contains("OPR/", StringComparison.OrdinalIgnoreCase) || ua.Contains("Opera", StringComparison.OrdinalIgnoreCase))
             browser = "Opera";

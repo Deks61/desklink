@@ -1106,6 +1106,14 @@
   async function init() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+    if (window.DeskLinkAndroid && typeof window.DeskLinkAndroid.openServerPicker === 'function') {
+      const openPicker = () => window.DeskLinkAndroid.openServerPicker();
+      const btnTop = $('btn-switch-pc');
+      const btnPin = $('btn-pin-switch-pc');
+      if (btnTop) { btnTop.classList.remove('hidden'); btnTop.addEventListener('click', openPicker); }
+      if (btnPin) { btnPin.classList.remove('hidden'); btnPin.addEventListener('click', openPicker); }
+    }
+
     const params = new URLSearchParams(location.search);
     if (params.get('pair') === 'expired') {
       history.replaceState({}, '', '/');
