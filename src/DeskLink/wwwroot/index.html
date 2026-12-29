@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>DeskLink</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- PIN Screen -->
+  <section id="pin-screen" class="pin-screen hidden">
+    <div class="pin-card">
+      <div class="pin-brand">
+        <img src="/icon.svg" alt="DeskLink" class="pin-logo">
+        <div>
+          <h1>DeskLink</h1>
+          <p id="pin-subtitle" class="muted">Введите 6-значный PIN с экрана ПК</p>
+        </div>
+      </div>
+
+      <div id="pin-dots" class="pin-dots" aria-label="PIN">
+        <span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+
+      <p id="pin-error" class="pin-error"></p>
+
+      <div class="numpad" id="numpad">
+        <button type="button" data-digit="1">1</button>
+        <button type="button" data-digit="2">2</button>
+        <button type="button" data-digit="3">3</button>
+        <button type="button" data-digit="4">4</button>
+        <button type="button" data-digit="5">5</button>
+        <button type="button" data-digit="6">6</button>
+        <button type="button" data-digit="7">7</button>
+        <button type="button" data-digit="8">8</button>
+        <button type="button" data-digit="9">9</button>
+        <button type="button" data-action="clear" class="numpad-fn">C</button>
+        <button type="button" data-digit="0">0</button>
+        <button type="button" data-action="back" class="numpad-fn">⌫</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main App -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="status-pill">
+        <span id="conn-dot" class="dot"></span>
+        <span id="machine-name">DeskLink</span>
+      </div>
+      <div class="topbar-actions">
+        <span id="paused-badge" class="badge-warn hidden">Пауза на ПК</span>
+        <button id="btn-logout" class="icon-btn" type="button" title="Выйти">Выход</button>
+      </div>
+    </header>
+
+    <main class="views">
+      <!-- Tab 1: Remote -->
+      <section id="tab-remote" class="view active">
+        <div id="trackpad" class="trackpad" role="application" aria-label="Трекпад">
+          <div class="trackpad-hint">
+            <span>1 палец — курсор / тап ЛКМ / 2× тап / удержание drag</span>
+            <span>2 пальца — тап ПКМ / прокрутка</span>
+          </div>
+        </div>
+
+        <div class="mouse-buttons">
+          <button id="btn-lmb" type="button" class="btn-mouse">ЛКМ</button>
+          <button id="btn-mmb" type="button" class="btn-mouse btn-mouse-mid">СКМ</button>
+          <button id="btn-rmb" type="button" class="btn-mouse">ПКМ</button>
+        </div>
+
+        <div class="sens-row">
+          <label for="touch-sens">Чувствительность</label>
+          <input id="touch-sens" type="range" min="0.6" max="3.5" step="0.1" value="1.6">
+          <span id="touch-sens-val">1.6×</span>
+        </div>
+
+        <form id="text-form" class="text-bar" autocomplete="off">
+          <input id="text-input" type="text" placeholder="Текст на ПК (любая раскладка)..." enterkeyhint="send">
+          <button type="submit" class="btn-primary">Отправить</button>
+        </form>
+
+        <div class="key-grid">
+          <button type="button" class="key-btn" data-key="esc">Esc</button>
+          <button type="button" class="key-btn" data-key="tab">Tab</button>
+          <button type="button" class="key-btn" data-key="win">Win</button>
+          <button type="button" class="key-btn" data-key="alt+tab">Alt+Tab</button>
+          <button type="button" class="key-btn" data-key="backspace">⌫</button>
+          <button type="button" class="key-btn" data-key="enter">Enter</button>
+          <button type="button" class="key-btn" data-key="ctrl+c">Ctrl+C</button>
+          <button type="button" class="key-btn" data-key="ctrl+v">Ctrl+V</button>
+          <button type="button" class="key-btn" data-key="ctrl+z">Ctrl+Z</button>
+          <button type="button" class="key-btn" data-key="ctrl+a">Ctrl+A</button>
+          <button type="button" class="key-btn" data-key="left">←</button>
+          <button type="button" class="key-btn" data-key="up">↑</button>
+          <button type="button" class="key-btn" data-key="down">↓</button>
+          <button type="button" class="key-btn" data-key="right">→</button>
+          <button type="button" class="key-btn" data-key="space">Space</button>
+        </div>
+      </section>
+
+      <!-- Tab 2: Screen -->
+      <section id="tab-screen" class="view">
+        <div class="screen-toolbar">
+          <select id="monitor-select" aria-label="Монитор">
+            <option value="0">Монитор 1</option>
+          </select>
+          <select id="preset-select" aria-label="Качество">
+            <option value="eco">4G Эконом</option>
+            <option value="balanced" selected>Баланс</option>
+            <option value="sharp">Чётко</option>
+          </select>
+          <button id="btn-screen-pause" type="button" class="btn-chip">Пауза</button>
+          <button id="btn-screen-kb" type="button" class="btn-chip">Клав.</button>
+          <button id="btn-screen-fs" type="button" class="btn-chip">⛶</button>
+        </div>
+
+        <div class="screen-modes" id="screen-modes">
+          <button type="button" data-mode="click" class="active">ЛКМ</button>
+          <button type="button" data-mode="rclick">ПКМ</button>
+          <button type="button" data-mode="dblclick">2× ЛКМ</button>
+          <button type="button" data-mode="move">Двигать</button>
+        </div>
+
+        <div id="screen-viewport" class="screen-viewport">
+          <img id="screen-img" alt="Экран ПК" draggable="false">
+          <div id="screen-status" class="screen-status">Подключение к экрану...</div>
+        </div>
+
+        <form id="screen-kb-bar" class="text-bar hidden" autocomplete="off">
+          <input id="screen-kb-input" type="text" placeholder="Ввести текст в окно на ПК..." enterkeyhint="send">
+          <button type="submit" class="btn-primary">↵</button>
+        </form>
+      </section>
+
+      <!-- Tab 3: Media & Power -->
+      <section id="tab-media" class="view">
+        <div class="card">
+          <div class="card-head">
+            <h2>Звук и медиа</h2>
+            <span id="vol-label" class="accent-text">50%</span>
+          </div>
+          <div class="vol-row">
+            <button id="btn-mute" type="button" class="btn-chip">Mute</button>
+            <input id="vol-slider" type="range" min="0" max="100" step="1" value="50">
+          </div>
+          <div class="media-buttons">
+            <button type="button" data-media="prev" class="btn-media">⏮</button>
+            <button type="button" data-media="play_pause" class="btn-media btn-media-main">⏯</button>
+            <button type="button" data-media="next" class="btn-media">⏭</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Питание ПК</h2>
+          <div class="power-grid">
+            <button type="button" class="btn-power" data-power="lock">Блокировка</button>
+            <button type="button" class="btn-power" data-power="sleep">Сон</button>
+            <button type="button" class="btn-power btn-warn" data-power="restart">Перезагрузка</button>
+            <button type="button" class="btn-power btn-danger" data-power="shutdown">Выключение</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Таймер выключения</h2>
+            <span id="timer-status" class="muted">Не активен</span>
+          </div>
+          <div class="chip-row">
+            <button type="button" class="btn-chip" data-delay="15">15м</button>
+            <button type="button" class="btn-chip" data-delay="30">30м</button>
+            <button type="button" class="btn-chip" data-delay="60">60м</button>
+            <button type="button" class="btn-chip" data-delay="90">90м</button>
+            <button type="button" class="btn-chip" data-delay="120">2ч</button>
+          </div>
+          <button id="btn-timer-cancel" type="button" class="btn-secondary full-width hidden">Отменить таймер</button>
+        </div>
+      </section>
+
+      <!-- Tab 4: Files & Clipboard -->
+      <section id="tab-files" class="view">
+        <div class="card">
+          <h2>Буфер обмена</h2>
+          <textarea id="clip-text" rows="4" placeholder="Текст буфера обмена..."></textarea>
+          <div class="btn-row-3">
+            <button id="btn-clip-pull" type="button" class="btn-secondary">С ПК</button>
+            <button id="btn-clip-push" type="button" class="btn-primary">На ПК</button>
+            <button id="btn-clip-copy" type="button" class="btn-secondary">Копировать</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Файлы обмена</h2>
+            <button id="btn-files-refresh" type="button" class="btn-chip">Обновить</button>
+          </div>
+          <div class="upload-row">
+            <input id="file-input" type="file" multiple class="hidden">
+            <button id="btn-file-pick" type="button" class="btn-primary full-width">Отправить файлы на ПК</button>
+          </div>
+          <div id="upload-progress-wrap" class="progress-wrap hidden">
+            <div class="progress-bar"><div id="upload-progress-fill" class="progress-fill"></div></div>
+            <span id="upload-progress-text" class="muted">0%</span>
+          </div>
+          <ul id="files-list" class="files-list"></ul>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Разделы">
+      <button type="button" data-tab="remote" class="active"><span>Пульт</span></button>
+      <button type="button" data-tab="screen"><span>Экран</span></button>
+      <button type="button" data-tab="media"><span>Медиа</span></button>
+      <button type="button" data-tab="files"><span>Файлы</span></button>
+    </nav>
+  </div>
+
+  <!-- Confirmation modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="confirm-title">Подтверждение</h3>
+      <p id="confirm-text" class="muted"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" type="button" class="btn-secondary">Отмена</button>
+        <button id="confirm-ok" type="button" class="btn-danger">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,350 @@
+using System.Runtime.InteropServices;
+
+namespace DeskLink.Native;
+
+public sealed class InputService
+{
+    private const uint INPUT_MOUSE = 0;
+    private const uint INPUT_KEYBOARD = 1;
+
+    private const uint MOUSEEVENTF_MOVE = 0x0001;
+    private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+    private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+    private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+
+    private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
+
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint Type;
+        public InputUnion Union;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT Mouse;
+        [FieldOffset(0)] public KEYBDINPUT Keyboard;
+        [FieldOffset(0)] public HARDWAREINPUT Hardware;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int Dx;
+        public int Dy;
+        public uint MouseData;
+        public uint DwFlags;
+        public uint Time;
+        public IntPtr DwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort WVk;
+        public ushort WScan;
+        public uint DwFlags;
+        public uint Time;
+        public IntPtr DwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT
+    {
+        public uint UMsg;
+        public ushort WParamL;
+        public ushort WParamH;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    private static readonly Dictionary<string, (ushort Vk, bool Extended)> KeyMap = BuildKeyMap();
+
+    public void MoveRelative(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0)
+            return;
+
+        SendMouse(dx, dy, 0, MOUSEEVENTF_MOVE);
+    }
+
+    public void MoveAbsolute(double normX, double normY, int monitorIndex)
+    {
+        var screens = Screen.AllScreens;
+        if (screens.Length == 0)
+            return;
+
+        int idx = Math.Clamp(monitorIndex, 0, screens.Length - 1);
+        var bounds = screens[idx].Bounds;
+
+        double cx = Math.Clamp(normX, 0.0, 1.0);
+        double cy = Math.Clamp(normY, 0.0, 1.0);
+
+        int px = bounds.Left + (int)Math.Round(cx * Math.Max(1, bounds.Width - 1));
+        int py = bounds.Top + (int)Math.Round(cy * Math.Max(1, bounds.Height - 1));
+
+        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+
+        int absX = (int)Math.Round((px - vx) * 65535.0 / Math.Max(1, vw - 1));
+        int absY = (int)Math.Round((py - vy) * 65535.0 / Math.Max(1, vh - 1));
+
+        SendMouse(
+            Math.Clamp(absX, 0, 65535),
+            Math.Clamp(absY, 0, 65535),
+            0,
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+    }
+
+    public void MouseAction(string button, string action)
+    {
+        (uint downFlag, uint upFlag) = button.ToLowerInvariant() switch
+        {
+            "right" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+            "middle" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+            _ => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+        };
+
+        switch (action.ToLowerInvariant())
+        {
+            case "down":
+                SendMouse(0, 0, 0, downFlag);
+                break;
+            case "up":
+                SendMouse(0, 0, 0, upFlag);
+                break;
+            case "dblclick":
+                SendInputs([
+                    CreateMouseInput(0, 0, 0, downFlag),
+                    CreateMouseInput(0, 0, 0, upFlag),
+                    CreateMouseInput(0, 0, 0, downFlag),
+                    CreateMouseInput(0, 0, 0, upFlag)
+                ]);
+                break;
+            default:
+                SendInputs([
+                    CreateMouseInput(0, 0, 0, downFlag),
+                    CreateMouseInput(0, 0, 0, upFlag)
+                ]);
+                break;
+        }
+    }
+
+    public void Scroll(int deltaX, int deltaY)
+    {
+        var list = new List<INPUT>(2);
+        if (deltaY != 0)
+            list.Add(CreateMouseInput(0, 0, unchecked((uint)deltaY), MOUSEEVENTF_WHEEL));
+        if (deltaX != 0)
+            list.Add(CreateMouseInput(0, 0, unchecked((uint)deltaX), MOUSEEVENTF_HWHEEL));
+
+        if (list.Count > 0)
+            SendInputs(list.ToArray());
+    }
+
+    public void TypeText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        var batch = new List<INPUT>(128);
+        foreach (char ch in text)
+        {
+            if (ch == '\r')
+                continue;
+
+            if (ch == '\n')
+            {
+                batch.Add(CreateVirtualKeyInput(0x0D, false, false));
+                batch.Add(CreateVirtualKeyInput(0x0D, true, false));
+            }
+            else if (ch == '\t')
+            {
+                batch.Add(CreateVirtualKeyInput(0x09, false, false));
+                batch.Add(CreateVirtualKeyInput(0x09, true, false));
+            }
+            else
+            {
+                batch.Add(CreateUnicodeInput(ch, false));
+                batch.Add(CreateUnicodeInput(ch, true));
+            }
+
+            if (batch.Count >= 128)
+            {
+                SendInputs(batch.ToArray());
+                batch.Clear();
+            }
+        }
+
+        if (batch.Count > 0)
+            SendInputs(batch.ToArray());
+    }
+
+    public void SendKeyCombo(IReadOnlyList<string> keys)
+    {
+        if (keys is null || keys.Count == 0)
+            return;
+
+        var resolved = new List<(ushort Vk, bool Extended)>(keys.Count);
+        foreach (string raw in keys)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            string key = raw.Trim().ToLowerInvariant();
+            if (KeyMap.TryGetValue(key, out var mapped))
+                resolved.Add(mapped);
+        }
+
+        if (resolved.Count == 0)
+            return;
+
+        var inputs = new List<INPUT>(resolved.Count * 2);
+        for (int i = 0; i < resolved.Count; i++)
+            inputs.Add(CreateVirtualKeyInput(resolved[i].Vk, false, resolved[i].Extended));
+        for (int i = resolved.Count - 1; i >= 0; i--)
+            inputs.Add(CreateVirtualKeyInput(resolved[i].Vk, true, resolved[i].Extended));
+
+        SendInputs(inputs.ToArray());
+    }
+
+    private static void SendMouse(int dx, int dy, uint mouseData, uint flags) =>
+        SendInputs([CreateMouseInput(dx, dy, mouseData, flags)]);
+
+    private static void SendInputs(INPUT[] inputs)
+    {
+        if (inputs.Length == 0)
+            return;
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    private static INPUT CreateMouseInput(int dx, int dy, uint mouseData, uint flags) =>
+        new()
+        {
+            Type = INPUT_MOUSE,
+            Union = new InputUnion
+            {
+                Mouse = new MOUSEINPUT
+                {
+                    Dx = dx,
+                    Dy = dy,
+                    MouseData = mouseData,
+                    DwFlags = flags
+                }
+            }
+        };
+
+    private static INPUT CreateVirtualKeyInput(ushort vk, bool keyUp, bool extended)
+    {
+        uint flags = 0;
+        if (keyUp)
+            flags |= KEYEVENTF_KEYUP;
+        if (extended)
+            flags |= KEYEVENTF_EXTENDEDKEY;
+
+        return new INPUT
+        {
+            Type = INPUT_KEYBOARD,
+            Union = new InputUnion
+            {
+                Keyboard = new KEYBDINPUT
+                {
+                    WVk = vk,
+                    DwFlags = flags
+                }
+            }
+        };
+    }
+
+    private static INPUT CreateUnicodeInput(char ch, bool keyUp)
+    {
+        uint flags = KEYEVENTF_UNICODE | (keyUp ? KEYEVENTF_KEYUP : 0);
+        return new INPUT
+        {
+            Type = INPUT_KEYBOARD,
+            Union = new InputUnion
+            {
+                Keyboard = new KEYBDINPUT
+                {
+                    WVk = 0,
+                    WScan = ch,
+                    DwFlags = flags
+                }
+            }
+        };
+    }
+
+    private static Dictionary<string, (ushort Vk, bool Extended)> BuildKeyMap()
+    {
+        var map = new Dictionary<string, (ushort, bool)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ctrl"] = (0x11, false),
+            ["control"] = (0x11, false),
+            ["alt"] = (0x12, false),
+            ["shift"] = (0x10, false),
+            ["win"] = (0x5B, true),
+            ["meta"] = (0x5B, true),
+            ["enter"] = (0x0D, false),
+            ["return"] = (0x0D, false),
+            ["backspace"] = (0x08, false),
+            ["tab"] = (0x09, false),
+            ["esc"] = (0x1B, false),
+            ["escape"] = (0x1B, false),
+            ["delete"] = (0x2E, true),
+            ["del"] = (0x2E, true),
+            ["insert"] = (0x2D, true),
+            ["space"] = (0x20, false),
+            ["left"] = (0x25, true),
+            ["up"] = (0x26, true),
+            ["right"] = (0x27, true),
+            ["down"] = (0x28, true),
+            ["home"] = (0x24, true),
+            ["end"] = (0x23, true),
+            ["pgup"] = (0x21, true),
+            ["pageup"] = (0x21, true),
+            ["pgdn"] = (0x22, true),
+            ["pagedown"] = (0x22, true),
+            ["printscreen"] = (0x2C, true),
+            ["media_play_pause"] = (0xB3, true),
+            ["media_next"] = (0xB0, true),
+            ["media_prev"] = (0xB1, true),
+            ["media_stop"] = (0xB2, true),
+            ["volume_mute"] = (0xAD, true),
+            ["volume_down"] = (0xAE, true),
+            ["volume_up"] = (0xAF, true)
+        };
+
+        for (char c = 'a'; c <= 'z'; c++)
+            map[c.ToString()] = ((ushort)(0x41 + (c - 'a')), false);
+
+        for (char c = '0'; c <= '9'; c++)
+            map[c.ToString()] = ((ushort)(0x30 + (c - '0')), false);
+
+        for (int f = 1; f <= 12; f++)
+            map[$"f{f}"] = ((ushort)(0x6F + f), false);
+
+        return map;
+    }
+}

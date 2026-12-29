@@ -1,0 +1,32 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{8B26E1F8-2C4B-4F6D-9A1E-7C5D3B1A2E01}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{8B26E1F8-2C4B-4F6D-9A1E-7C5D3B1A2E02}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DeskLink", "src\DeskLink\DeskLink.csproj", "{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B01}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DeskLink.Tests", "tests\DeskLink.Tests\DeskLink.Tests.csproj", "{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B02}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B01}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B01}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B01}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B01}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B02}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B02}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B02}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B02}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B01} = {8B26E1F8-2C4B-4F6D-9A1E-7C5D3B1A2E01}
+		{B4F0E5A1-6C7D-4E2A-9F3B-1D8E7C6A5B02} = {8B26E1F8-2C4B-4F6D-9A1E-7C5D3B1A2E02}
+	EndGlobalSection
+EndGlobal
