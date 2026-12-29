@@ -49,14 +49,14 @@ public static class AuthMiddleware
     public static string? GetSessionCookie(HttpContext context) =>
         context.Request.Cookies.TryGetValue(SessionCookieName, out string? value) ? value : null;
 
-    public static void SetSessionCookie(HttpContext context, string sessionId)
+    public static void SetSessionCookie(HttpContext context, string sessionToken)
     {
-        context.Response.Cookies.Append(SessionCookieName, sessionId, new CookieOptions
+        context.Response.Cookies.Append(SessionCookieName, sessionToken, new CookieOptions
         {
             HttpOnly = true,
             SameSite = SameSiteMode.Lax,
             Path = "/",
-            MaxAge = TimeSpan.FromDays(30),
+            MaxAge = TimeSpan.FromDays(365),
             IsEssential = true
         });
     }
@@ -96,8 +96,9 @@ public static class AuthMiddleware
             return;
         }
 
-        var session = authService.ValidateSession(GetSessionCookie(context));
-        if (session is null)
+        string? sessionToken = GetSessionCookie(context);
+        var session = authService.ValidateSession(sessionToken);
+        if (session is null || string.IsNullOrWhiteSpace(sessionToken))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsJsonAsync(new { error = "unauthorized" });
@@ -122,7 +123,8 @@ public static class AuthMiddleware
             }
         }
 
-        context.Items["dl_session_id"] = session.SessionId;
+        context.Items["dl_session_id"] = session.Id;
+        context.Items["dl_session_token"] = sessionToken;
         await next(context);
     }
 }

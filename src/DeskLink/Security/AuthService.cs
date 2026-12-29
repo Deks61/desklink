@@ -6,14 +6,17 @@ using DeskLink.Core;
 namespace DeskLink.Security;
 
 public sealed record DeviceSession(
-    string SessionId,
+    string Id,
+    string DeviceName,
     string Ip,
     string UserAgent,
     DateTimeOffset CreatedAt,
-    DateTimeOffset LastSeenAt);
+    DateTimeOffset LastSeenAt,
+    DateTimeOffset ExpiresAt);
 
 public sealed record AuthResult(
     bool Succeeded,
+    string? SessionToken = null,
     DeviceSession? Session = null,
     string? Error = null,
     int RetryAfterSeconds = 0);
@@ -22,8 +25,10 @@ public sealed class AuthService
 {
     private const int MaxFailedAttemptsBeforeLock = 5;
     private static readonly TimeSpan PairingTokenTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan TrustedSessionTtl = TimeSpan.FromDays(365);
     private static readonly TimeSpan BaseLockDuration = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxLockDuration = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan PersistThrottle = TimeSpan.FromSeconds(60);
 
     private sealed class AttemptState
     {
@@ -32,11 +37,13 @@ public sealed class AuthService
     }
 
     private readonly ConfigStore _configStore;
+    private readonly SessionStore _sessionStore;
     private readonly Func<DateTimeOffset> _clock;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _pairingTokens = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, DeviceSession> _sessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DeviceSession> _sessionsByHash = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AttemptState> _attemptsByIp = new(StringComparer.Ordinal);
     private readonly object _attemptLock = new();
+    private DateTimeOffset _lastPersistUtc = DateTimeOffset.MinValue;
 
     public event Action? StateChanged;
 
@@ -44,11 +51,16 @@ public sealed class AuthService
     {
         _configStore = configStore;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _sessionStore = new SessionStore(configStore.ConfigPath);
+
+        LoadPersistedSessions();
     }
 
     public bool IsPaused => _configStore.GetSnapshot().Paused;
 
     public string CurrentPin => _configStore.GetSnapshot().PinCode;
+
+    public string SessionStorePath => _sessionStore.StorePath;
 
     public void SetPaused(bool paused)
     {
@@ -86,9 +98,9 @@ public sealed class AuthService
         if (IsPaused)
             return new AuthResult(false, Error: "paused");
 
-        var session = CreateSession(ip, userAgent, now);
+        (string rawToken, DeviceSession session) = CreateTrustedSession(ip, userAgent, now);
         StateChanged?.Invoke();
-        return new AuthResult(true, Session: session);
+        return new AuthResult(true, SessionToken: rawToken, Session: session);
     }
 
     public AuthResult TryLoginWithPin(string? pin, string ip, string userAgent)
@@ -117,52 +129,148 @@ public sealed class AuthService
         }
 
         _attemptsByIp.TryRemove(normalizedIp, out _);
-        var session = CreateSession(normalizedIp, userAgent, now);
+        (string rawToken, DeviceSession session) = CreateTrustedSession(normalizedIp, userAgent, now);
         StateChanged?.Invoke();
-        return new AuthResult(true, Session: session);
+        return new AuthResult(true, SessionToken: rawToken, Session: session);
     }
 
-    public DeviceSession? ValidateSession(string? sessionId)
+    public DeviceSession? ValidateSession(string? sessionToken)
     {
-        if (string.IsNullOrWhiteSpace(sessionId))
+        if (string.IsNullOrWhiteSpace(sessionToken))
             return null;
 
-        if (!_sessions.TryGetValue(sessionId, out var existing))
+        string hash = SessionStore.HashToken(sessionToken);
+        if (!_sessionsByHash.TryGetValue(hash, out var existing))
             return null;
 
-        var updated = existing with { LastSeenAt = _clock() };
-        _sessions[sessionId] = updated;
+        var now = _clock();
+        if (existing.ExpiresAt <= now)
+        {
+            _sessionsByHash.TryRemove(hash, out _);
+            PersistSessions();
+            StateChanged?.Invoke();
+            return null;
+        }
+
+        var updated = existing with { LastSeenAt = now };
+        _sessionsByHash[hash] = updated;
+
+        if (now - _lastPersistUtc >= PersistThrottle)
+            PersistSessions();
+
         return updated;
     }
 
-    public IReadOnlyList<DeviceSession> GetActiveSessions() =>
-        _sessions.Values
+    public IReadOnlyList<DeviceSession> GetActiveSessions()
+    {
+        var now = _clock();
+        return _sessionsByHash.Values
+            .Where(s => s.ExpiresAt > now)
             .OrderByDescending(s => s.LastSeenAt)
             .ToArray();
+    }
 
-    public void RevokeSession(string sessionId)
+    public bool RevokeSessionByToken(string? sessionToken)
     {
-        if (_sessions.TryRemove(sessionId, out _))
+        if (string.IsNullOrWhiteSpace(sessionToken))
+            return false;
+
+        string hash = SessionStore.HashToken(sessionToken);
+        if (_sessionsByHash.TryRemove(hash, out _))
+        {
+            PersistSessions();
             StateChanged?.Invoke();
+            return true;
+        }
+        return false;
+    }
+
+    public bool RevokeSessionById(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return false;
+
+        foreach (var pair in _sessionsByHash)
+        {
+            if (string.Equals(pair.Value.Id, id, StringComparison.Ordinal))
+            {
+                if (_sessionsByHash.TryRemove(pair.Key, out _))
+                {
+                    PersistSessions();
+                    StateChanged?.Invoke();
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public void RevokeAllSessions()
     {
-        _sessions.Clear();
+        _sessionsByHash.Clear();
         _pairingTokens.Clear();
+        PersistSessions();
         StateChanged?.Invoke();
     }
 
-    private DeviceSession CreateSession(string ip, string userAgent, DateTimeOffset now)
+    private void LoadPersistedSessions()
     {
-        string id = CreateUrlSafeToken(32);
+        var now = _clock();
+        var loaded = _sessionStore.Load(now);
+        foreach (var item in loaded)
+        {
+            _sessionsByHash[item.TokenHash] = new DeviceSession(
+                item.Id,
+                item.DeviceName,
+                item.Ip,
+                item.DeviceName,
+                item.CreatedAt,
+                item.LastSeenAt,
+                item.ExpiresAt);
+        }
+    }
+
+    private void PersistSessions()
+    {
+        var now = _clock();
+        var snapshot = _sessionsByHash
+            .Where(p => p.Value.ExpiresAt > now)
+            .Select(p => new PersistedSession(
+                p.Value.Id,
+                p.Key,
+                p.Value.DeviceName,
+                p.Value.Ip,
+                p.Value.CreatedAt,
+                p.Value.LastSeenAt,
+                p.Value.ExpiresAt))
+            .OrderByDescending(s => s.LastSeenAt)
+            .ToArray();
+
+        _lastPersistUtc = now;
+        try
+        {
+            _sessionStore.Save(snapshot);
+        }
+        catch
+        {
+            // Keep in-memory session valid even if disk is temporarily locked.
+        }
+    }
+
+    private (string RawToken, DeviceSession Session) CreateTrustedSession(string ip, string userAgent, DateTimeOffset now)
+    {
+        string rawToken = CreateUrlSafeToken(32);
+        string hash = SessionStore.HashToken(rawToken);
+        string id = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
         string safeUa = string.IsNullOrWhiteSpace(userAgent)
             ? "Unknown device"
             : (userAgent.Length > 120 ? userAgent[..120] : userAgent);
+        string deviceName = SessionStore.ParseDeviceName(userAgent);
 
-        var session = new DeviceSession(id, ip, safeUa, now, now);
-        _sessions[id] = session;
-        return session;
+        var session = new DeviceSession(id, deviceName, ip, safeUa, now, now, now + TrustedSessionTtl);
+        _sessionsByHash[hash] = session;
+        PersistSessions();
+        return (rawToken, session);
     }
 
     private void PruneExpiredTokens(DateTimeOffset now)

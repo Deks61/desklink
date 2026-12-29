@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using WinForms = System.Windows.Forms;
 
 namespace DeskLink.Native;
 
@@ -16,7 +17,7 @@ public sealed class ScreenCaptureService
 
     public IReadOnlyList<MonitorInfo> GetMonitors()
     {
-        var screens = Screen.AllScreens;
+        var screens = WinForms.Screen.AllScreens;
         var list = new List<MonitorInfo>(screens.Length);
         for (int i = 0; i < screens.Length; i++)
         {
@@ -31,7 +32,7 @@ public sealed class ScreenCaptureService
         if (JpegCodec is null)
             return null;
 
-        var screens = Screen.AllScreens;
+        var screens = WinForms.Screen.AllScreens;
         if (screens.Length == 0)
             return null;
 

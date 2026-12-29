@@ -27,11 +27,12 @@ public sealed class AuthServiceTests : IDisposable
     public void LoginWithValidPin_CreatesValidSession()
     {
         var auth = new AuthService(_store, () => _now);
-        var res = auth.TryLoginWithPin("246810", "192.168.1.5", "TestPhone");
+        var res = auth.TryLoginWithPin("246810", "192.168.1.5", "Mozilla/5.0 (iPhone) Safari");
 
         Assert.True(res.Succeeded);
         Assert.NotNull(res.Session);
-        Assert.NotNull(auth.ValidateSession(res.Session!.SessionId));
+        Assert.False(string.IsNullOrWhiteSpace(res.SessionToken));
+        Assert.NotNull(auth.ValidateSession(res.SessionToken));
     }
 
     [Fact]
@@ -51,12 +52,10 @@ public sealed class AuthServiceTests : IDisposable
         Assert.Equal("locked", fifth.Error);
         Assert.True(fifth.RetryAfterSeconds >= 30);
 
-        // Even right PIN is blocked while locked.
         var blocked = auth.TryLoginWithPin("246810", "10.0.0.2", "Phone");
         Assert.False(blocked.Succeeded);
         Assert.Equal("locked", blocked.Error);
 
-        // Advance time past lock window -> login succeeds and resets failure counter.
         _now = _now.AddSeconds(31);
         var ok = auth.TryLoginWithPin("246810", "10.0.0.2", "Phone");
         Assert.True(ok.Succeeded);
@@ -88,14 +87,14 @@ public sealed class AuthServiceTests : IDisposable
     public void RevokeAllAndPause_WorkAsExpected()
     {
         var auth = new AuthService(_store, () => _now);
-        var s1 = auth.TryLoginWithPin("246810", "1.1.1.1", "A").Session!;
-        var s2 = auth.TryLoginWithPin("246810", "1.1.1.2", "B").Session!;
+        var r1 = auth.TryLoginWithPin("246810", "1.1.1.1", "A");
+        var r2 = auth.TryLoginWithPin("246810", "1.1.1.2", "B");
         Assert.Equal(2, auth.GetActiveSessions().Count);
 
         auth.RevokeAllSessions();
         Assert.Empty(auth.GetActiveSessions());
-        Assert.Null(auth.ValidateSession(s1.SessionId));
-        Assert.Null(auth.ValidateSession(s2.SessionId));
+        Assert.Null(auth.ValidateSession(r1.SessionToken));
+        Assert.Null(auth.ValidateSession(r2.SessionToken));
 
         auth.SetPaused(true);
         Assert.True(auth.IsPaused);
@@ -103,5 +102,44 @@ public sealed class AuthServiceTests : IDisposable
         var pausedRes = auth.TryConsumePairingToken(tok, "1.1.1.1", "C");
         Assert.False(pausedRes.Succeeded);
         Assert.Equal("paused", pausedRes.Error);
+    }
+
+    [Fact]
+    public void TrustedSession_PersistsAcrossRestart_AndStoresOnlyHash()
+    {
+        var auth1 = new AuthService(_store, () => _now);
+        var res = auth1.TryLoginWithPin("246810", "192.168.1.42", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Safari/604.1");
+        Assert.True(res.Succeeded);
+        Assert.NotNull(res.SessionToken);
+        Assert.NotNull(res.Session);
+
+        Assert.True(File.Exists(auth1.SessionStorePath));
+        string rawJson = File.ReadAllText(auth1.SessionStorePath);
+        Assert.DoesNotContain(res.SessionToken!, rawJson);
+        Assert.Contains(SessionStore.HashToken(res.SessionToken!), rawJson);
+
+        // Simulate PC / app restart by constructing a fresh AuthService on the same ConfigStore.
+        var auth2 = new AuthService(_store, () => _now);
+        var restored = auth2.ValidateSession(res.SessionToken);
+        Assert.NotNull(restored);
+        Assert.Equal(res.Session!.Id, restored!.Id);
+        Assert.Equal("iPhone · Safari", restored.DeviceName);
+
+        // Revoking by public ID removes it from memory and disk.
+        Assert.True(auth2.RevokeSessionById(res.Session.Id));
+        var auth3 = new AuthService(_store, () => _now);
+        Assert.Null(auth3.ValidateSession(res.SessionToken));
+        Assert.Empty(auth3.GetActiveSessions());
+    }
+
+    [Theory]
+    [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Version/17.0 Mobile/15E148 Safari/604.1", "iPhone · Safari")]
+    [InlineData("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36", "Android · Chrome")]
+    [InlineData("Mozilla/5.0 (Linux; Android 14) Gecko/129.0 Firefox/129.0", "Android · Firefox")]
+    [InlineData("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Edg/128.0.0.0", "Windows · Edge")]
+    [InlineData("Mozilla/5.0 (iPad; CPU OS 17_0) Version/17.0 Safari/604.1", "iPad · Safari")]
+    public void ParseDeviceName_IdentifiesCommonMobileAndDesktopAgents(string ua, string expected)
+    {
+        Assert.Equal(expected, SessionStore.ParseDeviceName(ua));
     }
 }

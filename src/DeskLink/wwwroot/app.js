@@ -22,6 +22,8 @@
     screenNaturalW: 1920,
     screenNaturalH: 1080,
     lastFrameUrl: null,
+    fpsFrames: 0,
+    fpsLastTime: 0,
     viewScale: 1,
     viewTx: 0,
     viewTy: 0,
@@ -33,18 +35,25 @@
 
   const $ = (id) => document.getElementById(id);
 
-  // Toast helper
+  function haptic(ms = 10) {
+    if (navigator.vibrate) {
+      try { navigator.vibrate(ms); } catch {}
+    }
+  }
+
   let toastTimer = null;
   function toast(msg, isError = false) {
     const el = $('toast');
     el.textContent = msg;
     el.classList.toggle('err', isError);
     el.classList.remove('hidden');
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
   }
 
-  // API helper with CSRF header
   async function api(path, options = {}) {
     const headers = Object.assign({ 'X-DeskLink-Client': '1' }, options.headers || {});
     if (options.json !== undefined) {
@@ -72,12 +81,13 @@
     return `${proto}//${location.host}${path}`;
   }
 
-  // Confirm modal
+  // Bottom sheet confirmation
   function askConfirm(title, text, onOk) {
     $('confirm-title').textContent = title;
     $('confirm-text').textContent = text;
     state.confirmCallback = onOk;
     $('confirm-modal').classList.remove('hidden');
+    haptic(12);
   }
 
   $('confirm-cancel').addEventListener('click', () => {
@@ -85,19 +95,36 @@
     state.confirmCallback = null;
   });
 
+  $('confirm-modal').addEventListener('click', (e) => {
+    if (e.target === $('confirm-modal')) {
+      $('confirm-modal').classList.add('hidden');
+      state.confirmCallback = null;
+    }
+  });
+
   $('confirm-ok').addEventListener('click', () => {
     const cb = state.confirmCallback;
     $('confirm-modal').classList.add('hidden');
     state.confirmCallback = null;
+    haptic(18);
     if (cb) cb();
   });
 
-  // PIN screen logic
+  // PIN screen
   function renderPinDots() {
     const dots = $('pin-dots').children;
     for (let i = 0; i < dots.length; i++) {
       dots[i].classList.toggle('filled', i < state.pinBuffer.length);
     }
+  }
+
+  function shakePinDots() {
+    const el = $('pin-dots');
+    el.classList.remove('shake');
+    void el.offsetWidth;
+    el.classList.add('shake');
+    haptic(35);
+    setTimeout(() => el.classList.remove('shake'), 400);
   }
 
   function showPinScreen(errorText = '') {
@@ -133,19 +160,19 @@
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) {
+        haptic(16);
         state.pinBuffer = '';
         renderPinDots();
         showAppShell(data.machineName);
         return;
       }
+      shakePinDots();
       state.pinBuffer = '';
       renderPinDots();
-      if (resp.status === 429) {
-        startLockCountdown(data.retryAfterSeconds || 30);
-      } else {
-        $('pin-error').textContent = 'Неверный PIN-код';
-      }
+      if (resp.status === 429) startLockCountdown(data.retryAfterSeconds || 30);
+      else $('pin-error').textContent = 'Неверный PIN-код';
     } catch {
+      shakePinDots();
       $('pin-error').textContent = 'Нет связи с ПК';
     }
   }
@@ -169,6 +196,7 @@
   $('numpad').addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
+    haptic(8);
     if (btn.dataset.digit !== undefined) {
       if (state.pinBuffer.length < 6) {
         state.pinBuffer += btn.dataset.digit;
@@ -189,33 +217,30 @@
     showPinScreen();
   });
 
-  // Tabs
-  function switchTab(tab) {
+  // Floating Bottom Nav with sliding pill
+  function switchTab(tab, idx = 0) {
     state.activeTab = tab;
+    $('nav-pill').style.transform = `translateX(${idx * 100}%)`;
     document.querySelectorAll('.bottom-nav button').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.toggle('active', v.id === `tab-${tab}`);
     });
-    if (tab === 'screen' && state.authenticated && !document.hidden) {
-      startScreenWs();
-    } else {
-      stopScreenWs();
-    }
+    haptic(6);
+
+    if (tab === 'screen' && state.authenticated && !document.hidden) startScreenWs();
+    else stopScreenWs();
     if (tab === 'files' && state.authenticated) loadFiles();
   }
 
   document.querySelectorAll('.bottom-nav button').forEach((btn) => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab, Number(btn.dataset.idx) || 0));
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      stopScreenWs();
-    } else if (state.authenticated && state.activeTab === 'screen') {
-      startScreenWs();
-    }
+    if (document.hidden) stopScreenWs();
+    else if (state.authenticated && state.activeTab === 'screen') startScreenWs();
   });
 
   // Control WebSocket
@@ -237,20 +262,16 @@
     state.controlWs = ws;
 
     ws.onopen = () => setConnDot('online');
-
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
         if (msg.t === 'audio') applyAudioUi(msg.volume, msg.muted);
       } catch {}
     };
-
     ws.onclose = () => {
       if (state.controlWs === ws) state.controlWs = null;
       setConnDot('offline');
-      if (state.authenticated) {
-        state.controlReconnectTimer = setTimeout(startControlWs, 2000);
-      }
+      if (state.authenticated) state.controlReconnectTimer = setTimeout(startControlWs, 2000);
     };
   }
 
@@ -271,8 +292,10 @@
     return false;
   }
 
-  // Trackpad with gestures + rAF batching
+  // Trackpad with spotlight, ripples, gesture badge & rAF batching
   const trackpad = $('trackpad');
+  const tpSpotlight = $('tp-spotlight');
+  const tpGestureBadge = $('tp-gesture-badge');
   const sensSlider = $('touch-sens');
   const sensVal = $('touch-sens-val');
   const savedSens = localStorage.getItem('dl_touch_sens');
@@ -282,6 +305,30 @@
     sensVal.textContent = `${Number(sensSlider.value).toFixed(1)}×`;
     localStorage.setItem('dl_touch_sens', sensSlider.value);
   });
+
+  let badgeTimer = null;
+  function showGestureBadge(label) {
+    tpGestureBadge.textContent = label;
+    tpGestureBadge.classList.remove('hidden');
+    clearTimeout(badgeTimer);
+    badgeTimer = setTimeout(() => tpGestureBadge.classList.add('hidden'), 650);
+  }
+
+  function spawnRipple(container, clientX, clientY, cls = '') {
+    const rect = container.getBoundingClientRect();
+    const dot = document.createElement('span');
+    dot.className = `tp-ripple ${cls}`.trim();
+    dot.style.left = `${clientX - rect.left}px`;
+    dot.style.top = `${clientY - rect.top}px`;
+    container.appendChild(dot);
+    setTimeout(() => dot.remove(), 450);
+  }
+
+  function moveSpotlight(clientX, clientY) {
+    const rect = trackpad.getBoundingClientRect();
+    tpSpotlight.style.transform = `translate3d(${clientX - rect.left}px, ${clientY - rect.top}px, 0)`;
+    tpSpotlight.classList.add('visible');
+  }
 
   let pendingDx = 0;
   let pendingDy = 0;
@@ -302,7 +349,7 @@
     }
   }
 
-  let tpState = {
+  const tpState = {
     activeCount: 0,
     lastX: 0,
     lastY: 0,
@@ -339,11 +386,14 @@
       tpState.lastY = tpState.startY = t.clientY;
       tpState.startTime = Date.now();
       tpState.moved = false;
+      moveSpotlight(t.clientX, t.clientY);
       tpState.longPressTimer = setTimeout(() => {
         if (!tpState.moved && tpState.activeCount === 1) {
           tpState.dragging = true;
           sendCtrl({ t: 'down', b: 'left' });
-          if (navigator.vibrate) navigator.vibrate(25);
+          spawnRipple(trackpad, t.clientX, t.clientY, 'drag');
+          showGestureBadge('Drag');
+          haptic(25);
         }
       }, 420);
     } else if (count === 2) {
@@ -358,6 +408,7 @@
       tpState.twoFingerMoved = false;
       tpState.scrollAccumX = 0;
       tpState.scrollAccumY = 0;
+      moveSpotlight(tpState.twoLastX, tpState.twoLastY);
     }
   }, { passive: false });
 
@@ -371,6 +422,7 @@
       const rawDy = t.clientY - tpState.lastY;
       tpState.lastX = t.clientX;
       tpState.lastY = t.clientY;
+      moveSpotlight(t.clientX, t.clientY);
 
       if (!tpState.moved && Math.hypot(t.clientX - tpState.startX, t.clientY - tpState.startY) > 7) {
         tpState.moved = true;
@@ -388,6 +440,7 @@
       const dy = cy - tpState.twoLastY;
       tpState.twoLastX = cx;
       tpState.twoLastY = cy;
+      moveSpotlight(cx, cy);
 
       if (Math.hypot(dx, dy) > 2) tpState.twoFingerMoved = true;
       tpState.scrollAccumY += dy * 2.8;
@@ -399,6 +452,7 @@
         tpState.scrollAccumY -= sdy;
         tpState.scrollAccumX -= sdx;
         sendCtrl({ t: 'scroll', dx: -sdx, dy: sdy });
+        showGestureBadge('Скролл');
       }
     }
   }, { passive: false });
@@ -406,6 +460,7 @@
   trackpad.addEventListener('touchend', (e) => {
     e.preventDefault();
     clearLongPress();
+    if (e.touches.length === 0) tpSpotlight.classList.remove('visible');
 
     if (tpState.dragging && e.touches.length === 0) {
       tpState.dragging = false;
@@ -417,6 +472,9 @@
     if (tpState.activeCount === 2 && e.touches.length === 0) {
       if (!tpState.twoFingerMoved) {
         sendCtrl({ t: 'click', b: 'right' });
+        spawnRipple(trackpad, tpState.twoLastX, tpState.twoLastY, 'right');
+        showGestureBadge('ПКМ');
+        haptic(12);
       }
       tpState.activeCount = 0;
       return;
@@ -428,9 +486,15 @@
         const now = Date.now();
         if (now - tpState.lastTapTime < 280) {
           sendCtrl({ t: 'dblclick', b: 'left' });
+          spawnRipple(trackpad, tpState.startX, tpState.startY);
+          showGestureBadge('2× ЛКМ');
+          haptic(14);
           tpState.lastTapTime = 0;
         } else {
           sendCtrl({ t: 'click', b: 'left' });
+          spawnRipple(trackpad, tpState.startX, tpState.startY);
+          showGestureBadge('ЛКМ');
+          haptic(8);
           tpState.lastTapTime = now;
         }
       }
@@ -438,7 +502,6 @@
     }
   }, { passive: false });
 
-  // Physical mouse buttons
   function bindMouseBtn(id, button) {
     const el = $(id);
     let pressed = false;
@@ -446,6 +509,7 @@
       e.preventDefault();
       pressed = true;
       el.classList.add('pressed');
+      haptic(8);
       sendCtrl({ t: 'down', b: button });
     });
     const release = () => {
@@ -462,41 +526,43 @@
   bindMouseBtn('btn-mmb', 'middle');
   bindMouseBtn('btn-rmb', 'right');
 
-  // Text & hotkeys
   function sendTextFromInput(inputEl) {
     const text = inputEl.value;
     if (!text) return;
     if (sendCtrl({ t: 'text', s: text })) {
       inputEl.value = '';
+      haptic(8);
     } else {
       toast('Нет связи с ПК', true);
     }
   }
 
-  $('text-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    sendTextFromInput($('text-input'));
-  });
-
-  $('screen-kb-bar').addEventListener('submit', (e) => {
-    e.preventDefault();
-    sendTextFromInput($('screen-kb-input'));
-  });
+  $('text-form').addEventListener('submit', (e) => { e.preventDefault(); sendTextFromInput($('text-input')); });
+  $('screen-kb-bar').addEventListener('submit', (e) => { e.preventDefault(); sendTextFromInput($('screen-kb-input')); });
 
   document.querySelectorAll('.key-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const keys = btn.dataset.key.split('+');
-      sendCtrl({ t: 'key', k: keys });
+      haptic(6);
+      sendCtrl({ t: 'key', k: btn.dataset.key.split('+') });
     });
   });
 
-  // Screen WebSocket + pinch-to-zoom + coordinate mapping
+  // Screen WebSocket + Live FPS + Zoom Pill + Tap Ripple
   const screenViewport = $('screen-viewport');
   const screenImg = $('screen-img');
   const screenStatus = $('screen-status');
+  const livePill = $('screen-live-pill');
+  const fpsLabel = $('screen-fps-label');
+  const zoomPill = $('btn-zoom-reset');
 
   function applyViewportTransform() {
     screenImg.style.transform = `translate(${state.viewTx}px, ${state.viewTy}px) scale(${state.viewScale})`;
+    if (state.viewScale > 1.05) {
+      zoomPill.textContent = `${state.viewScale.toFixed(1)}× ↺`;
+      zoomPill.classList.remove('hidden');
+    } else {
+      zoomPill.classList.add('hidden');
+    }
   }
 
   function resetViewportTransform() {
@@ -506,20 +572,19 @@
     applyViewportTransform();
   }
 
+  zoomPill.addEventListener('click', (e) => { e.stopPropagation(); resetViewportTransform(); haptic(8); });
+
   function clampViewportPan() {
     const vw = screenViewport.clientWidth;
     const vh = screenViewport.clientHeight;
-    const minTx = vw * (1 - state.viewScale);
-    const minTy = vh * (1 - state.viewScale);
-    state.viewTx = Math.min(0, Math.max(minTx, state.viewTx));
-    state.viewTy = Math.min(0, Math.max(minTy, state.viewTy));
+    state.viewTx = Math.min(0, Math.max(vw * (1 - state.viewScale), state.viewTx));
+    state.viewTy = Math.min(0, Math.max(vh * (1 - state.viewScale), state.viewTy));
   }
 
   function clientToNormalized(clientX, clientY) {
     const vr = screenViewport.getBoundingClientRect();
     const vw = vr.width;
     const vh = vr.height;
-    // Invert transform on image element (object-fit: contain inside vw x vh).
     const imgX = (clientX - vr.left - state.viewTx) / state.viewScale;
     const imgY = (clientY - vr.top - state.viewTy) / state.viewScale;
 
@@ -527,15 +592,9 @@
     const boxRatio = vw / Math.max(1, vh);
     let drawW, drawH, offX, offY;
     if (natRatio > boxRatio) {
-      drawW = vw;
-      drawH = vw / natRatio;
-      offX = 0;
-      offY = (vh - drawH) / 2;
+      drawW = vw; drawH = vw / natRatio; offX = 0; offY = (vh - drawH) / 2;
     } else {
-      drawH = vh;
-      drawW = vh * natRatio;
-      offX = (vw - drawW) / 2;
-      offY = 0;
+      drawH = vh; drawW = vh * natRatio; offX = (vw - drawW) / 2; offY = 0;
     }
 
     const nx = (imgX - offX) / Math.max(1, drawW);
@@ -577,13 +636,15 @@
     }
     screenStatus.textContent = 'Подключение к экрану...';
     screenStatus.classList.remove('hidden');
+    livePill.classList.add('hidden');
+    state.fpsFrames = 0;
+    state.fpsLastTime = performance.now();
 
     const ws = new WebSocket(wsUrl('/ws/screen'));
     ws.binaryType = 'blob';
     state.screenWs = ws;
 
     ws.onopen = () => sendScreenCfg();
-
     ws.onmessage = (ev) => {
       if (typeof ev.data === 'string') {
         try {
@@ -597,6 +658,7 @@
           } else if (msg.t === 'status') {
             screenStatus.textContent = msg.message || '';
             screenStatus.classList.remove('hidden');
+            livePill.classList.add('hidden');
           }
         } catch {}
         return;
@@ -608,10 +670,21 @@
       screenImg.src = nextUrl;
       if (oldUrl) URL.revokeObjectURL(oldUrl);
       screenStatus.classList.add('hidden');
+      livePill.classList.remove('hidden');
+
+      state.fpsFrames++;
+      const now = performance.now();
+      if (now - state.fpsLastTime >= 1000) {
+        const fps = Math.round((state.fpsFrames * 1000) / (now - state.fpsLastTime));
+        fpsLabel.textContent = state.screenPaused ? 'PAUSE' : `LIVE · ${fps} FPS`;
+        state.fpsFrames = 0;
+        state.fpsLastTime = now;
+      }
     };
 
     ws.onclose = () => {
       if (state.screenWs === ws) state.screenWs = null;
+      livePill.classList.add('hidden');
       if (state.authenticated && state.activeTab === 'screen' && !document.hidden) {
         screenStatus.textContent = 'Поток закрыт';
         screenStatus.classList.remove('hidden');
@@ -629,6 +702,7 @@
       URL.revokeObjectURL(state.lastFrameUrl);
       state.lastFrameUrl = null;
     }
+    livePill.classList.add('hidden');
   }
 
   $('monitor-select').addEventListener('change', (e) => {
@@ -644,8 +718,8 @@
 
   $('btn-screen-pause').addEventListener('click', () => {
     state.screenPaused = !state.screenPaused;
-    $('btn-screen-pause').textContent = state.screenPaused ? 'Старт' : 'Пауза';
     $('btn-screen-pause').classList.toggle('active', state.screenPaused);
+    fpsLabel.textContent = state.screenPaused ? 'PAUSE' : 'LIVE';
     sendScreenCfg();
   });
 
@@ -656,11 +730,8 @@
   });
 
   $('btn-screen-fs').addEventListener('click', () => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else if (screenViewport.requestFullscreen) {
-      screenViewport.requestFullscreen().catch(() => {});
-    }
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (screenViewport.requestFullscreen) screenViewport.requestFullscreen().catch(() => {});
   });
 
   $('screen-modes').addEventListener('click', (e) => {
@@ -668,25 +739,13 @@
     if (!btn) return;
     state.screenMode = btn.dataset.mode;
     $('screen-modes').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    haptic(6);
   });
 
-  // Screen gestures (tap + pan + pinch-to-zoom)
-  let sv = {
-    mode: 'none',
-    startX: 0,
-    startY: 0,
-    lastX: 0,
-    lastY: 0,
-    moved: false,
-    startDist: 0,
-    startScale: 1,
-    startMidX: 0,
-    startMidY: 0,
-    startTx: 0,
-    startTy: 0
-  };
+  const sv = { mode: 'none', startX: 0, startY: 0, lastX: 0, lastY: 0, moved: false, startDist: 0, startScale: 1, startMidX: 0, startMidY: 0, startTx: 0, startTy: 0 };
 
   screenViewport.addEventListener('touchstart', (e) => {
+    if (e.target === zoomPill) return;
     e.preventDefault();
     if (e.touches.length === 1) {
       const t = e.touches[0];
@@ -716,7 +775,6 @@
       const dy = t.clientY - sv.lastY;
       sv.lastX = t.clientX;
       sv.lastY = t.clientY;
-
       if (Math.hypot(t.clientX - sv.startX, t.clientY - sv.startY) > 6) sv.moved = true;
 
       if (state.viewScale > 1.02 && sv.moved) {
@@ -738,7 +796,6 @@
       const nextScale = Math.min(4, Math.max(1, sv.startScale * (dist / sv.startDist)));
       const midX = (a.clientX + b.clientX) / 2 - vr.left;
       const midY = (a.clientY + b.clientY) / 2 - vr.top;
-
       const ratio = nextScale / sv.startScale;
       state.viewScale = nextScale;
       state.viewTx = midX - (sv.startMidX - sv.startTx) * ratio;
@@ -754,23 +811,35 @@
       const pt = clientToNormalized(sv.startX, sv.startY);
       if (pt && state.screenWs && state.screenWs.readyState === WebSocket.OPEN) {
         state.screenWs.send(JSON.stringify({ t: 'tap', x: pt.x, y: pt.y, action: state.screenMode }));
+        spawnRipple(screenViewport, sv.startX, sv.startY, state.screenMode === 'rclick' ? 'right' : '');
+        haptic(8);
       }
     }
     if (e.touches.length === 0) sv.mode = 'none';
   }, { passive: false });
 
-  // Media & Power
+  // Media & Power (Capsule Volume)
   function applyAudioUi(volume, muted) {
     const vol = Math.max(0, Math.min(100, Number(volume) || 0));
     $('vol-slider').value = String(vol);
+    $('capsule-fill').style.width = `${vol}%`;
+    $('capsule-volume').classList.toggle('muted', Boolean(muted));
     $('vol-label').textContent = muted ? 'Muted' : `${vol}%`;
-    $('btn-mute').classList.toggle('active', Boolean(muted));
+
+    const icon = $('vol-icon');
+    if (muted || vol === 0) {
+      icon.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>';
+    } else if (vol < 50) {
+      icon.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>';
+    } else {
+      icon.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+    }
   }
 
   let volDebounce = null;
   $('vol-slider').addEventListener('input', (e) => {
     const vol = Number(e.target.value);
-    $('vol-label').textContent = `${vol}%`;
+    applyAudioUi(vol, false);
     if (!sendCtrl({ t: 'vol', v: vol })) {
       clearTimeout(volDebounce);
       volDebounce = setTimeout(async () => {
@@ -784,6 +853,7 @@
   });
 
   $('btn-mute').addEventListener('click', async () => {
+    haptic(10);
     try {
       const resp = await api('/api/audio/mute', { method: 'POST' });
       const data = await resp.json();
@@ -793,9 +863,8 @@
 
   document.querySelectorAll('[data-media]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      try {
-        await api('/api/media', { method: 'POST', json: { action: btn.dataset.media } });
-      } catch {}
+      haptic(10);
+      try { await api('/api/media', { method: 'POST', json: { action: btn.dataset.media } }); } catch {}
     });
   });
 
@@ -825,7 +894,7 @@
       }
       const m = Math.floor(left / 60);
       const s = left % 60;
-      const label = state.powerTimerAction === 'restart' ? 'Перезагрузка' : 'Выключение';
+      const label = state.powerTimerAction === 'restart' ? 'Ребут' : 'Выключение';
       statusEl.textContent = `${label} через ${m}:${String(s).padStart(2, '0')}`;
     };
     tick();
@@ -844,15 +913,10 @@
   document.querySelectorAll('[data-power]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const action = btn.dataset.power;
-      if (action === 'lock') {
-        runPowerAction('lock');
-      } else if (action === 'sleep') {
-        askConfirm('Сон', 'Перевести ПК в спящий режим?', () => runPowerAction('sleep'));
-      } else if (action === 'restart') {
-        askConfirm('Перезагрузка', 'Перезагрузить компьютер прямо сейчас?', () => runPowerAction('restart'));
-      } else if (action === 'shutdown') {
-        askConfirm('Выключение', 'Выключить компьютер прямо сейчас?', () => runPowerAction('shutdown'));
-      }
+      if (action === 'lock') { haptic(10); runPowerAction('lock'); }
+      else if (action === 'sleep') askConfirm('Сон', 'Перевести ПК в спящий режим?', () => runPowerAction('sleep'));
+      else if (action === 'restart') askConfirm('Перезагрузка', 'Перезагрузить компьютер прямо сейчас?', () => runPowerAction('restart'));
+      else if (action === 'shutdown') askConfirm('Выключение', 'Выключить компьютер прямо сейчас?', () => runPowerAction('shutdown'));
     });
   });
 
@@ -912,6 +976,11 @@
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
   }
 
+  function fileExt(name) {
+    const i = name.lastIndexOf('.');
+    return i >= 0 ? name.slice(i + 1, i + 5) : 'FILE';
+  }
+
   async function loadFiles() {
     try {
       const resp = await api('/api/files');
@@ -931,6 +1000,10 @@
         const li = document.createElement('li');
         li.className = 'file-item';
 
+        const badge = document.createElement('div');
+        badge.className = 'file-badge';
+        badge.textContent = fileExt(f.name);
+
         const meta = document.createElement('div');
         meta.className = 'file-meta';
         const nameEl = document.createElement('div');
@@ -945,16 +1018,16 @@
         actions.className = 'file-actions';
 
         const dl = document.createElement('a');
-        dl.className = 'btn-chip';
+        dl.className = 'btn-chip icon-only';
         dl.style.textDecoration = 'none';
-        dl.textContent = '↓';
+        dl.innerHTML = '<svg viewBox="0 0 24 24" class="svg-icon-sm"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
         dl.href = `/api/files/download?name=${encodeURIComponent(f.name)}`;
         dl.setAttribute('download', f.name);
 
         const del = document.createElement('button');
         del.type = 'button';
-        del.className = 'btn-chip btn-danger';
-        del.textContent = '✕';
+        del.className = 'btn-chip icon-only btn-danger';
+        del.innerHTML = '<svg viewBox="0 0 24 24" class="svg-icon-sm"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>';
         del.addEventListener('click', () => {
           askConfirm('Удалить файл', `Удалить «${f.name}» с ПК?`, async () => {
             try {
@@ -968,13 +1041,13 @@
         });
 
         actions.append(dl, del);
-        li.append(meta, actions);
+        li.append(badge, meta, actions);
         list.appendChild(li);
       });
     } catch {}
   }
 
-  $('btn-files-refresh').addEventListener('click', loadFiles);
+  $('btn-files-refresh').addEventListener('click', () => { haptic(6); loadFiles(); });
   $('btn-file-pick').addEventListener('click', () => $('file-input').click());
 
   function uploadSingleFile(file, index, total) {
@@ -992,11 +1065,7 @@
           $('upload-progress-text').textContent = `${pct}%`;
         }
       };
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject(new Error(`HTTP ${xhr.status}`));
-      };
+      xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`HTTP ${xhr.status}`)));
       xhr.onerror = () => reject(new Error('network'));
       xhr.send(file);
     });
@@ -1012,9 +1081,7 @@
     $('upload-progress-text').textContent = '0%';
 
     try {
-      for (let i = 0; i < files.length; i++) {
-        await uploadSingleFile(files[i], i, files.length);
-      }
+      for (let i = 0; i < files.length; i++) await uploadSingleFile(files[i], i, files.length);
       toast(`Загружено файлов: ${files.length}`);
       loadFiles();
     } catch {
@@ -1025,7 +1092,6 @@
     }
   });
 
-  // System info
   async function loadSystemInfo() {
     try {
       const resp = await api('/api/system/info');
@@ -1037,11 +1103,8 @@
     } catch {}
   }
 
-  // Bootstrap
   async function init() {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
-    }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
     const params = new URLSearchParams(location.search);
     if (params.get('pair') === 'expired') {
@@ -1052,11 +1115,8 @@
     try {
       const resp = await fetch('/api/auth/status', { credentials: 'same-origin' });
       const data = await resp.json();
-      if (data.authenticated) {
-        showAppShell(data.machineName);
-      } else {
-        showPinScreen(data.paused ? 'Доступ на ПК поставлен на паузу' : '');
-      }
+      if (data.authenticated) showAppShell(data.machineName);
+      else showPinScreen(data.paused ? 'Доступ на ПК поставлен на паузу' : '');
     } catch {
       showPinScreen('Нет связи с ПК');
     }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using WinForms = System.Windows.Forms;
 
 namespace DeskLink.Native;
 
@@ -17,7 +18,7 @@ public sealed class ClipboardService
             {
                 try
                 {
-                    result = Clipboard.ContainsText() ? Clipboard.GetText() : string.Empty;
+                    result = WinForms.Clipboard.ContainsText() ? WinForms.Clipboard.GetText() : string.Empty;
                     return;
                 }
                 catch (ExternalException) when (attempt < MaxRetries - 1)
@@ -39,9 +40,9 @@ public sealed class ClipboardService
                 try
                 {
                     if (value.Length == 0)
-                        Clipboard.Clear();
+                        WinForms.Clipboard.Clear();
                     else
-                        Clipboard.SetText(value, TextDataFormat.UnicodeText);
+                        WinForms.Clipboard.SetText(value, WinForms.TextDataFormat.UnicodeText);
                     return;
                 }
                 catch (ExternalException) when (attempt < MaxRetries - 1)

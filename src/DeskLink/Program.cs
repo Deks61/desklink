@@ -4,6 +4,8 @@ using DeskLink.Network;
 using DeskLink.Security;
 using DeskLink.Server;
 using DeskLink.UI;
+using WinForms = System.Windows.Forms;
+using WpfApp = System.Windows.Application;
 
 namespace DeskLink;
 
@@ -12,7 +14,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        WinForms.Application.SetHighDpiMode(WinForms.HighDpiMode.PerMonitorV2);
 
         bool headless = false;
         int? portOverride = null;
@@ -67,16 +69,16 @@ internal static class Program
         using var singleInstance = new Mutex(true, "Local\\DeskLink_SingleInstance", out bool createdNew);
         if (!createdNew)
         {
-            MessageBox.Show(
+            WinForms.MessageBox.Show(
                 "DeskLink уже запущен. Проверьте иконку в системном трее.",
                 "DeskLink",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+                WinForms.MessageBoxButtons.OK,
+                WinForms.MessageBoxIcon.Information);
             return 0;
         }
 
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
+        WinForms.Application.EnableVisualStyles();
+        WinForms.Application.SetCompatibleTextRenderingDefault(false);
 
         try
         {
@@ -84,16 +86,20 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
+            WinForms.MessageBox.Show(
                 $"Не удалось запустить сервер на порту {port}:\n{ex.Message}",
                 "DeskLink",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+                WinForms.MessageBoxButtons.OK,
+                WinForms.MessageBoxIcon.Error);
             return 1;
         }
 
-        var context = new TrayApplicationContext(configStore, authService, tunnelManager, webHost, port);
-        Application.Run(context);
+        var wpfApp = new WpfApp
+        {
+            ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown
+        };
+        using var tray = new TrayController(configStore, authService, tunnelManager, webHost, wpfApp, port);
+        wpfApp.Run();
         return 0;
     }
 

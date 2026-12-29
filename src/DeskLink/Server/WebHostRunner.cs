@@ -128,7 +128,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         {
             ok = true,
             app = "DeskLink",
-            version = "1.0.0"
+            version = "1.1.0"
         }));
 
         app.MapGet("/pair", (HttpContext ctx) =>
@@ -137,10 +137,10 @@ public sealed class WebHostRunner : IAsyncDisposable
             string ip = AuthMiddleware.GetClientIp(ctx);
             string ua = ctx.Request.Headers.UserAgent.ToString();
             var result = _authService.TryConsumePairingToken(token, ip, ua);
-            if (!result.Succeeded || result.Session is null)
+            if (!result.Succeeded || result.SessionToken is null)
                 return Results.Redirect("/?pair=expired");
 
-            AuthMiddleware.SetSessionCookie(ctx, result.Session.SessionId);
+            AuthMiddleware.SetSessionCookie(ctx, result.SessionToken);
             return Results.Redirect("/");
         });
 
@@ -152,7 +152,8 @@ public sealed class WebHostRunner : IAsyncDisposable
                 authenticated = session is not null && !_authService.IsPaused,
                 paused = _authService.IsPaused,
                 machineName = Environment.MachineName,
-                sessionId = session?.SessionId
+                sessionId = session?.Id,
+                deviceName = session?.DeviceName
             });
         });
 
@@ -172,7 +173,7 @@ public sealed class WebHostRunner : IAsyncDisposable
             string ua = ctx.Request.Headers.UserAgent.ToString();
             var result = _authService.TryLoginWithPin(req?.Pin, ip, ua);
 
-            if (!result.Succeeded || result.Session is null)
+            if (!result.Succeeded || result.Session is null || result.SessionToken is null)
             {
                 if (result.Error == "locked")
                 {
@@ -186,20 +187,21 @@ public sealed class WebHostRunner : IAsyncDisposable
                 return Results.Json(new { error = "invalid_pin" }, statusCode: StatusCodes.Status401Unauthorized);
             }
 
-            AuthMiddleware.SetSessionCookie(ctx, result.Session.SessionId);
+            AuthMiddleware.SetSessionCookie(ctx, result.SessionToken);
             return Results.Ok(new
             {
                 ok = true,
-                sessionId = result.Session.SessionId,
+                sessionId = result.Session.Id,
+                deviceName = result.Session.DeviceName,
                 machineName = Environment.MachineName
             });
         });
 
         app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
-            string? sid = AuthMiddleware.GetSessionCookie(ctx);
-            if (!string.IsNullOrWhiteSpace(sid))
-                _authService.RevokeSession(sid);
+            string? token = AuthMiddleware.GetSessionCookie(ctx);
+            if (!string.IsNullOrWhiteSpace(token))
+                _authService.RevokeSessionByToken(token);
             AuthMiddleware.ClearSessionCookie(ctx);
             return Results.Ok(new { ok = true });
         });
@@ -412,7 +414,7 @@ public sealed class WebHostRunner : IAsyncDisposable
             return;
         }
 
-        string sessionId = ctx.Items["dl_session_id"] as string ?? string.Empty;
+        string sessionToken = ctx.Items["dl_session_token"] as string ?? string.Empty;
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var sendLock = new SemaphoreSlim(1, 1);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
@@ -444,7 +446,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         {
             while (ws.State == WebSocketState.Open && !cts.IsCancellationRequested)
             {
-                if (_authService.IsPaused || _authService.ValidateSession(sessionId) is null)
+                if (_authService.IsPaused || _authService.ValidateSession(sessionToken) is null)
                 {
                     await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Session revoked or paused", CancellationToken.None);
                     break;
@@ -530,7 +532,7 @@ public sealed class WebHostRunner : IAsyncDisposable
             return;
         }
 
-        string sessionId = ctx.Items["dl_session_id"] as string ?? string.Empty;
+        string sessionToken = ctx.Items["dl_session_token"] as string ?? string.Empty;
         var cfg = _configStore.GetSnapshot();
         var state = new ScreenStreamState
         {
@@ -583,7 +585,7 @@ public sealed class WebHostRunner : IAsyncDisposable
 
             while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
-                if (_authService.IsPaused || _authService.ValidateSession(sessionId) is null)
+                if (_authService.IsPaused || _authService.ValidateSession(sessionToken) is null)
                 {
                     await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Session revoked or paused", CancellationToken.None);
                     break;

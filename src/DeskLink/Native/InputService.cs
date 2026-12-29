@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using WinForms = System.Windows.Forms;
 
 namespace DeskLink.Native;
 
@@ -90,7 +91,7 @@ public sealed class InputService
 
     public void MoveAbsolute(double normX, double normY, int monitorIndex)
     {
-        var screens = Screen.AllScreens;
+        var screens = WinForms.Screen.AllScreens;
         if (screens.Length == 0)
             return;
 
