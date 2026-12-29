@@ -6,4 +6,9 @@ dist/
 *.suo
 *.tmp
 desklink.config.json
+sessions.json
+service.log
+*.keystore
+*.jks
+*.idsig
 android/build/

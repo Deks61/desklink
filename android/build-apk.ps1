@@ -118,8 +118,8 @@ Write-Output '2/6 aapt2 link...'
     --java "$buildDir\gen" `
     --min-sdk-version 24 `
     --target-sdk-version 34 `
-    --version-code 1 `
-    --version-name 1.2.0 `
+    --version-code 3 `
+    --version-name 1.3.0 `
     --auto-add-overlay `
     "$buildDir\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
@@ -162,6 +162,8 @@ if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed: $LASTEXITCODE" }
 
 & $apksigner verify --verbose --print-certs $outApk
 if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed: $LASTEXITCODE" }
+
+Remove-Item "$outApk.idsig" -Force -ErrorAction SilentlyContinue
 
 & $aapt2 dump badging $outApk | Select-Object -First 12
 Get-Item $outApk | Select-Object Name, Length, FullName
