@@ -1,8 +1,14 @@
+param(
+    [ValidateSet('github', 'rustore')]
+    [string]$Flavor = 'github'
+)
+
 $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
 $distDir = Join-Path $repoRoot 'dist'
+$storeDir = Join-Path $repoRoot 'store\rustore'
 $toolchain = Join-Path $env:LOCALAPPDATA 'DeskLinkToolchain'
 
 $javac = (Get-ChildItem (Join-Path $toolchain 'jdk17') -Recurse -Filter 'javac.exe' | Select-Object -First 1).FullName
@@ -107,26 +113,51 @@ $buildDir = Join-Path $scriptDir 'build'
 Remove-Item $buildDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path "$buildDir\gen", "$buildDir\classes", "$buildDir\dex", $distDir -Force | Out-Null
 
-Write-Output '1/6 aapt2 compile...'
+$manifestToUse = Join-Path $scriptDir 'AndroidManifest.xml'
+$flavorSrcDir = Join-Path $scriptDir 'src-github'
+if ($Flavor -eq 'rustore') {
+    New-Item -ItemType Directory -Path $storeDir -Force | Out-Null
+    Save-LauncherIcon (Join-Path $storeDir 'icon-512.png') 512 $false
+    $flavorSrcDir = Join-Path $scriptDir 'src-rustore'
+
+    [xml]$manifestXml = Get-Content $manifestToUse -Raw -Encoding UTF8
+    $ns = New-Object System.Xml.XmlNamespaceManager($manifestXml.NameTable)
+    $ns.AddNamespace('android', 'http://schemas.android.com/apk/res/android')
+
+    $permNode = $manifestXml.SelectSingleNode("//uses-permission[@android:name='android.permission.REQUEST_INSTALL_PACKAGES']", $ns)
+    if ($null -ne $permNode) {
+        [void]$permNode.ParentNode.RemoveChild($permNode)
+    }
+    $receiverNode = $manifestXml.SelectSingleNode("//receiver[@android:name='.InstallResultReceiver']", $ns)
+    if ($null -ne $receiverNode) {
+        [void]$receiverNode.ParentNode.RemoveChild($receiverNode)
+    }
+
+    $manifestToUse = Join-Path $buildDir 'AndroidManifest.xml'
+    $manifestXml.Save($manifestToUse)
+}
+
+Write-Output "1/6 aapt2 compile ($Flavor)..."
 & $aapt2 compile --dir $resDir -o "$buildDir\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
 
-Write-Output '2/6 aapt2 link...'
+Write-Output "2/6 aapt2 link ($Flavor)..."
 & $aapt2 link -o "$buildDir\unaligned.apk" `
     -I $androidJar `
-    --manifest (Join-Path $scriptDir 'AndroidManifest.xml') `
+    --manifest $manifestToUse `
     --java "$buildDir\gen" `
     --min-sdk-version 24 `
     --target-sdk-version 34 `
-    --version-code 3 `
-    --version-name 1.3.0 `
+    --version-code 4 `
+    --version-name 1.4.0 `
     --auto-add-overlay `
     "$buildDir\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
 
-Write-Output '3/6 javac...'
+Write-Output "3/6 javac ($Flavor)..."
 $javaFiles = @(
     Get-ChildItem (Join-Path $scriptDir 'src') -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName
+    Get-ChildItem $flavorSrcDir -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName
     Get-ChildItem "$buildDir\gen" -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName
 )
 & $javac -encoding UTF-8 -source 11 -target 11 -classpath $androidJar -d "$buildDir\classes" @javaFiles
@@ -155,8 +186,12 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "keytool failed: $LASTEXITCODE" }
 }
 
-$outApk = Join-Path $distDir 'DeskLink.apk'
-Write-Output '6/6 apksigner sign + verify...'
+$outApk = if ($Flavor -eq 'rustore') {
+    Join-Path $storeDir 'DeskLink-RuStore.apk'
+} else {
+    Join-Path $distDir 'DeskLink.apk'
+}
+Write-Output "6/6 apksigner sign + verify ($Flavor)..."
 & $apksigner sign --ks $keystore --ks-pass pass:desklink123 --ks-key-alias desklink --out $outApk "$buildDir\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "apksigner sign failed: $LASTEXITCODE" }
 
@@ -166,4 +201,6 @@ if ($LASTEXITCODE -ne 0) { throw "apksigner verify failed: $LASTEXITCODE" }
 Remove-Item "$outApk.idsig" -Force -ErrorAction SilentlyContinue
 
 & $aapt2 dump badging $outApk | Select-Object -First 12
+Write-Output "--- Permissions ($Flavor) ---"
+& $aapt2 dump permissions $outApk
 Get-Item $outApk | Select-Object Name, Length, FullName

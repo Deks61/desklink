@@ -15,6 +15,7 @@ public final class ServerPrefs {
     private static final String KEY_LAST_URL = "last_url";
     private static final String KEY_AUTO_CONNECT = "auto_connect";
     private static final String KEY_SAVED = "saved_servers";
+    private static final String KEY_LAST_UPDATE_CHECK = "last_update_check_ms";
     private static final int DEFAULT_PORT = 8765;
 
     private static final Pattern IPV4_ONLY = Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
@@ -50,6 +51,14 @@ public final class ServerPrefs {
 
     public void setAutoConnect(boolean enabled) {
         prefs.edit().putBoolean(KEY_AUTO_CONNECT, enabled).apply();
+    }
+
+    public long getLastUpdateCheckMs() {
+        return prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L);
+    }
+
+    public void setLastUpdateCheckMs(long valueMs) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, valueMs).apply();
     }
 
     public List<SavedServer> getSavedServers() {

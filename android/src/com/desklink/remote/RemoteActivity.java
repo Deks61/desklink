@@ -69,7 +69,7 @@ public final class RemoteActivity extends Activity {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
-        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.3.0");
+        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.4.0");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -147,6 +147,25 @@ public final class RemoteActivity extends Activity {
         });
 
         reloadTarget();
+        maybeCheckUpdateQuietly();
+    }
+
+    private void maybeCheckUpdateQuietly() {
+        if (!AppUpdater.SELF_UPDATE_ENABLED) return;
+        long now = System.currentTimeMillis();
+        long sixHoursMs = 6L * 60L * 60L * 1000L;
+        if (now - prefs.getLastUpdateCheckMs() < sixHoursMs) return;
+
+        AppUpdater.checkLatest((ok, info, msg) -> {
+            if (isFinishing() || isDestroyed()) return;
+            prefs.setLastUpdateCheckMs(System.currentTimeMillis());
+            if (ok && info != null && info.isNewer && !info.apkUrl.isEmpty()) {
+                Toast.makeText(
+                        this,
+                        "Доступно обновление DeskLink " + info.tagName + " — нажмите «ПК» для установки",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void reloadTarget() {

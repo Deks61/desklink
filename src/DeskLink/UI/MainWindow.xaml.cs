@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private IDeskLinkController _controller;
 
     private string _currentToken = string.Empty;
+    private UpdateReleaseInfo? _pendingUpdate;
     private bool _allowClose;
     private bool _updatingUi;
     private int _activeTab;
@@ -44,7 +45,11 @@ public partial class MainWindow : Window
         _toastTimer.Tick += (_, _) => HideToast();
 
         SourceInitialized += (_, _) => WindowStyleHelper.ApplyWindows11Frame(this);
-        Loaded += (_, _) => PlayFadeIn();
+        Loaded += (_, _) =>
+        {
+            PlayFadeIn();
+            _ = SilentUpdateCheckAsync();
+        };
 
         _controller.StateChanged += OnControllerStateChanged;
 
@@ -115,6 +120,8 @@ public partial class MainWindow : Window
             var cfg = _controller.GetConfigSnapshot();
             CmbTunnelProvider.SelectedIndex = cfg.TunnelProvider == "cloudflared" ? 1 : 0;
             TxtSharedDir.Text = cfg.SharedDirectory;
+            TxtVersionLabel.Text = $"DeskLink v{AppVersion.Current}";
+            TxtUpdateStatus.Text = $"Текущая версия: v{AppVersion.Current}";
             TxtConfigPath.Text = $"Конфиг: {_controller.ConfigPath}";
             ChkAutoStart.IsChecked = AutoStartService.IsEnabled();
             BtnFirewall.Content = $"Разрешить порт TCP {_controller.Port}";
@@ -755,6 +762,118 @@ public partial class MainWindow : Window
     {
         FirewallService.RequestOpenPort(_controller.Port, out string message);
         ShowToast(message);
+    }
+
+    private async Task SilentUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(3000);
+            if (_allowClose)
+                return;
+            await CheckUpdatesAsync(silent: true);
+        }
+        catch { }
+    }
+
+    private async Task CheckUpdatesAsync(bool silent)
+    {
+        BtnCheckUpdate.IsEnabled = false;
+        if (!silent)
+        {
+            TxtUpdateStatus.Text = "Проверка обновлений...";
+            TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("MutedBrush");
+        }
+
+        try
+        {
+            var res = await AppUpdater.CheckLatestAsync();
+            if (!res.Ok || res.Release is null)
+            {
+                if (!silent)
+                {
+                    TxtUpdateStatus.Text = res.Message;
+                    TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("DangerBrush");
+                    ShowToast(res.Message);
+                }
+                return;
+            }
+
+            if (res.Release.IsNewer)
+            {
+                _pendingUpdate = res.Release;
+                TxtUpdateStatus.Text = $"Доступна версия {res.Release.TagName} (у вас v{AppVersion.Current})";
+                TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("MintBrush");
+                BtnApplyUpdate.Visibility = Visibility.Visible;
+                BtnTabSettings.Content = "Настройки •";
+                ShowToast($"Доступно обновление DeskLink {res.Release.TagName}");
+            }
+            else
+            {
+                _pendingUpdate = null;
+                TxtUpdateStatus.Text = $"Установлена последняя версия (v{AppVersion.Current})";
+                TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("TextBrush");
+                BtnApplyUpdate.Visibility = Visibility.Collapsed;
+                BtnTabSettings.Content = "Настройки";
+                if (!silent)
+                    ShowToast(res.Message);
+            }
+        }
+        finally
+        {
+            BtnCheckUpdate.IsEnabled = true;
+        }
+    }
+
+    private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        await CheckUpdatesAsync(silent: false);
+    }
+
+    private async void BtnApplyUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var release = _pendingUpdate;
+        if (release is null)
+            return;
+
+        BtnApplyUpdate.IsEnabled = false;
+        BtnCheckUpdate.IsEnabled = false;
+        TxtUpdateStatus.Text = "Скачивание обновления 0%...";
+        TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("WarnBrush");
+
+        try
+        {
+            var progress = new Progress<double>(p =>
+                TxtUpdateStatus.Text = $"Скачивание обновления {Math.Round(p * 100)}%...");
+            string downloaded = await AppUpdater.DownloadAndVerifyExeAsync(release, progress);
+
+            TxtUpdateStatus.Text = "SHA-256 проверен — перезапуск...";
+            if (AppUpdater.LaunchSelfReplaceScript(downloaded, out string msg))
+            {
+                ShowToast(msg);
+                await Task.Delay(300);
+                AllowClose();
+                Close();
+                System.Windows.Application.Current.Shutdown();
+            }
+            else
+            {
+                TxtUpdateStatus.Text = msg;
+                TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("DangerBrush");
+                ShowToast(msg);
+            }
+        }
+        catch (Exception ex)
+        {
+            TxtUpdateStatus.Text = $"Ошибка обновления: {ex.Message}";
+            TxtUpdateStatus.Foreground = (SolidColorBrush)FindResource("DangerBrush");
+            ShowToast($"Ошибка обновления: {ex.Message}");
+        }
+        finally
+        {
+            BtnApplyUpdate.IsEnabled = true;
+            BtnCheckUpdate.IsEnabled = true;
+        }
     }
 
     private sealed record EndpointItem(NetworkEndpoint Endpoint)

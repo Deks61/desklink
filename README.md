@@ -17,6 +17,9 @@
   - **Разблокировка в 1 тап** — пароль/PIN Windows хранится **только на телефоне** (в Android Keystore `AES/GCM/NoPadding`), на ПК не сохраняется. Включает проверку состояния блокировки через `WTSINFOEXW` + `LogonUI.exe` + `OpenInputDesktop` (корректно работает на Windows 11).
   - **Roaming-авторизация** — привязка телефона переживает перезагрузку ПК и смену адреса туннеля без повторного QR/PIN.
   - **Telegram-бот** — опциональная отправка свежей ссылки туннеля в Telegram при каждом включении ПК (в Android-приложении поддерживается «Поделиться → DeskLink» и вставка URL из целого сообщения).
+- **Новое в v1.4.0 — встроенное автообновление с GitHub Releases:**
+  - **Android APK (`DeskLink.apk`)** сам проверяет `releases/latest`, скачивает новый APK, проверяет SHA-256 по `SHA256SUMS.txt` и запускает системное обновление поверх через `PackageInstaller` (все настройки, токены и пароль сохраняются).
+  - **Windows ПК (`DeskLink.exe`)** проверяет обновления в фоне и по кнопке **Настройки → Обновления → Проверить**, скачивает свежий `.exe` с проверкой SHA-256 и перезапускается автоматически.
 
 ## Быстрый старт
 
@@ -63,8 +66,18 @@ dotnet publish src\DeskLink\DeskLink.csproj `
 Скрипт [android/build-apk.ps1](android/build-apk.ps1) ожидает JDK 17 и Android SDK (`platforms;android-34`, `build-tools;34.0.0`) в `%LOCALAPPDATA%\DeskLinkToolchain`:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File android\build-apk.ps1
+# Версия для GitHub Releases (с автообновлением) -> dist\DeskLink.apk
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File android\build-apk.ps1 -Flavor github
+
+# Версия для RuStore (без REQUEST_INSTALL_PACKAGES) -> store\rustore\DeskLink-RuStore.apk + icon-512.png
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File android\build-apk.ps1 -Flavor rustore
 ```
+
+Обе сборки подписываются одним и тем же ключом (`desklink.keystore`).
+
+## Политика конфиденциальности
+
+См. [Политика конфиденциальности](PRIVACY.md).
 
 ## Лицензия
 

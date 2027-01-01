@@ -141,7 +141,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         {
             ok = true,
             app = "DeskLink",
-            version = "1.3.0"
+            version = AppVersion.Current
         }));
 
         app.MapGet("/pair", (HttpContext ctx) =>

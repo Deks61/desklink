@@ -34,6 +34,13 @@ public final class ConnectActivity extends Activity {
     private EditText etUrl;
     private CheckBox cbAuto;
     private ObjectAnimator dotPulse;
+    private LinearLayout cardUpdate;
+    private TextView tvUpdateTitle;
+    private TextView tvUpdateStatus;
+    private Button btnUpdateNow;
+    private Button btnCheckUpdate;
+    private AppUpdater.ReleaseInfo pendingRelease;
+    private boolean pendingInstallAfterPerm;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,6 +71,11 @@ public final class ConnectActivity extends Activity {
         Button btnRescan = findViewById(R.id.btn_rescan);
         Button btnPaste = findViewById(R.id.btn_paste);
         Button btnConnect = findViewById(R.id.btn_connect);
+        cardUpdate = findViewById(R.id.card_update);
+        tvUpdateTitle = findViewById(R.id.tv_update_title);
+        tvUpdateStatus = findViewById(R.id.tv_update_status);
+        btnUpdateNow = findViewById(R.id.btn_update_now);
+        btnCheckUpdate = findViewById(R.id.btn_check_update);
 
         if (!lastUrl.isEmpty()) etUrl.setText(lastUrl);
 
@@ -73,6 +85,18 @@ public final class ConnectActivity extends Activity {
         btnRescan.setOnClickListener(v -> startLanScan());
         btnConnect.setOnClickListener(v -> connectFromInput());
         btnPaste.setOnClickListener(v -> pasteAndConnect());
+        if (AppUpdater.SELF_UPDATE_ENABLED) {
+            btnCheckUpdate.setOnClickListener(v -> checkForUpdates(false));
+            btnUpdateNow.setOnClickListener(v -> startUpdateInstall());
+        } else {
+            cardUpdate.setVisibility(View.GONE);
+            btnUpdateNow.setVisibility(View.GONE);
+            btnUpdateNow.setEnabled(false);
+            btnCheckUpdate.setOnClickListener(v ->
+                    Toast.makeText(this,
+                            "DeskLink v" + AppUpdater.CURRENT_VERSION + " (RuStore) — обновления приходят через RuStore",
+                            Toast.LENGTH_SHORT).show());
+        }
 
         etUrl.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO) {
@@ -93,6 +117,86 @@ public final class ConnectActivity extends Activity {
 
         renderSavedServers();
         startLanScan();
+        if (AppUpdater.SELF_UPDATE_ENABLED) {
+            checkForUpdates(true);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (AppUpdater.SELF_UPDATE_ENABLED && pendingInstallAfterPerm && AppUpdater.canInstallPackages(this)) {
+            pendingInstallAfterPerm = false;
+            startUpdateInstall();
+        }
+    }
+
+    private void checkForUpdates(boolean silent) {
+        if (btnCheckUpdate != null) btnCheckUpdate.setEnabled(false);
+        AppUpdater.checkLatest((ok, info, msg) -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (btnCheckUpdate != null) btnCheckUpdate.setEnabled(true);
+            prefs.setLastUpdateCheckMs(System.currentTimeMillis());
+
+            if (!ok || info == null) {
+                if (!silent) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            if (info.isNewer && !info.apkUrl.isEmpty()) {
+                pendingRelease = info;
+                tvUpdateTitle.setText("Доступно обновление " + info.tagName);
+                tvUpdateStatus.setText("Нажмите, чтобы скачать и установить поверх с проверкой SHA-256.");
+                cardUpdate.setVisibility(View.VISIBLE);
+                if (!silent) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            } else {
+                pendingRelease = null;
+                cardUpdate.setVisibility(View.GONE);
+                if (!silent) Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void startUpdateInstall() {
+        if (!AppUpdater.SELF_UPDATE_ENABLED || pendingRelease == null) return;
+
+        if (!AppUpdater.canInstallPackages(this)) {
+            pendingInstallAfterPerm = true;
+            Toast.makeText(this, "Разрешите установку обновлений для DeskLink и вернитесь назад", Toast.LENGTH_LONG).show();
+            if (!AppUpdater.openInstallPermissionSettings(this)) {
+                pendingInstallAfterPerm = false;
+                Toast.makeText(this, "Откройте Настройки → Установка неизвестных приложений", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+
+        btnUpdateNow.setEnabled(false);
+        tvUpdateStatus.setText("Скачивание 0%...");
+        AppUpdater.downloadAndVerifyApk(this, pendingRelease, new AppUpdater.DownloadCallback() {
+            @Override
+            public void onProgress(int percent) {
+                if (isFinishing() || isDestroyed()) return;
+                tvUpdateStatus.setText("Скачивание " + percent + "%...");
+            }
+
+            @Override
+            public void onComplete(boolean ok, java.io.File apkFile, String error) {
+                if (isFinishing() || isDestroyed()) return;
+                btnUpdateNow.setEnabled(true);
+                if (!ok || apkFile == null) {
+                    tvUpdateStatus.setText("Ошибка: " + (error == null ? "не удалось загрузить" : error));
+                    Toast.makeText(ConnectActivity.this, "Ошибка обновления: " + error, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                tvUpdateStatus.setText("SHA-256 проверен — открываю установщик...");
+                try {
+                    AppUpdater.installApk(ConnectActivity.this, apkFile);
+                } catch (Exception ex) {
+                    tvUpdateStatus.setText("Ошибка установки: " + ex.getMessage());
+                    Toast.makeText(ConnectActivity.this, "Ошибка установки: " + ex.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     @Override

@@ -531,10 +531,34 @@
                             </Grid>
                         </Border>
 
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Style="{StaticResource SectionLabel}" Text="ОБНОВЛЕНИЯ (GITHUB RELEASES)" />
+                                    <TextBlock x:Name="TxtUpdateStatus" Text="Текущая версия: v1.4.0"
+                                               FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" FontSize="13" />
+                                    <TextBlock Text="Проверяет новые релизы на github.com/Deks61/desklink с проверкой SHA-256."
+                                               Foreground="{StaticResource MutedBrush}" FontSize="11.2" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="BtnApplyUpdate" Style="{StaticResource PrimaryButton}"
+                                            Content="Скачать и обновить" Margin="0,0,8,0" Visibility="Collapsed"
+                                            Click="BtnApplyUpdate_Click" />
+                                    <Button x:Name="BtnCheckUpdate" Style="{StaticResource SecondaryButton}"
+                                            Content="Проверить" VerticalAlignment="Center"
+                                            Click="BtnCheckUpdate_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
                         <Border Background="#0E1420" BorderBrush="#1C2638" BorderThickness="1" CornerRadius="14" Padding="16,12" Margin="0,0,0,6">
                             <Grid>
                                 <StackPanel>
-                                    <TextBlock Text="DeskLink v1.3.0" FontWeight="SemiBold" FontSize="12.5"
+                                    <TextBlock x:Name="TxtVersionLabel" Text="DeskLink v1.4.0" FontWeight="SemiBold" FontSize="12.5"
                                                Foreground="{StaticResource TextBrush}" />
                                     <TextBlock x:Name="TxtConfigPath" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
                                 </StackPanel>
