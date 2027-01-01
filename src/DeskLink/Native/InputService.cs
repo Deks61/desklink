@@ -362,6 +362,31 @@ public sealed class InputService
             "Пароль отправлен (если экран не открылся — проверьте пароль/PIN или раскладку)");
     }
 
+    public static bool IsKnownKey(string? key) => TryResolveKey(key, out _, out _);
+
+    public static bool TryResolveKey(string? key, out ushort vk, out bool extended)
+    {
+        vk = 0;
+        extended = false;
+        if (string.IsNullOrWhiteSpace(key))
+            return false;
+
+        if (!KeyMap.TryGetValue(key.Trim().ToLowerInvariant(), out var mapped))
+            return false;
+
+        vk = mapped.Vk;
+        extended = mapped.Extended;
+        return true;
+    }
+
+    public void KeyAction(string key, bool down)
+    {
+        if (!TryResolveKey(key, out ushort vk, out bool extended))
+            return;
+
+        SendInputs([CreateVirtualKeyInput(vk, keyUp: !down, extended)]);
+    }
+
     public void SendKeyCombo(IReadOnlyList<string> keys)
     {
         if (keys is null || keys.Count == 0)
@@ -464,8 +489,14 @@ public sealed class InputService
         {
             ["ctrl"] = (0x11, false),
             ["control"] = (0x11, false),
+            ["lctrl"] = (0xA2, false),
+            ["rctrl"] = (0xA3, true),
             ["alt"] = (0x12, false),
+            ["lalt"] = (0xA4, false),
+            ["ralt"] = (0xA5, true),
             ["shift"] = (0x10, false),
+            ["lshift"] = (0xA0, false),
+            ["rshift"] = (0xA1, false),
             ["win"] = (0x5B, true),
             ["meta"] = (0x5B, true),
             ["enter"] = (0x0D, false),

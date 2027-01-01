@@ -148,8 +148,8 @@ Write-Output "2/6 aapt2 link ($Flavor)..."
     --java "$buildDir\gen" `
     --min-sdk-version 24 `
     --target-sdk-version 34 `
-    --version-code 4 `
-    --version-name 1.4.0 `
+    --version-code 5 `
+    --version-name 1.5.0 `
     --auto-add-overlay `
     "$buildDir\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }

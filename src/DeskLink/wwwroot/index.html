@@ -63,6 +63,10 @@
       </div>
       <div class="topbar-actions">
         <span id="paused-badge" class="badge-warn hidden">Пауза</span>
+        <button id="btn-top-game" class="icon-btn game-entry-pill" type="button" title="Игровой режим">
+          <svg viewBox="0 0 24 24" class="svg-icon-sm"><rect x="2" y="6" width="20" height="12" rx="5"/><line x1="7" y1="12" x2="11" y2="12"/><line x1="9" y1="10" x2="9" y2="14"/><circle cx="15.5" cy="11" r="0.8"/><circle cx="17.5" cy="13" r="0.8"/></svg>
+          <span>Игра</span>
+        </button>
         <button id="btn-switch-pc" class="icon-btn hidden" type="button" title="Сменить ПК">ПК</button>
         <button id="btn-logout" class="icon-btn" type="button" title="Выйти">
           <svg viewBox="0 0 24 24" class="svg-icon-sm"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -149,7 +153,11 @@
             <option value="eco">4G Эконом</option>
             <option value="balanced" selected>Баланс</option>
             <option value="sharp">Чётко</option>
+            <option value="game">Игра (30 FPS)</option>
           </select>
+          <button id="btn-screen-game" type="button" class="btn-chip icon-only game-accent-btn" title="Игровой режим (весь экран)">
+            <svg viewBox="0 0 24 24" class="svg-icon-sm"><rect x="2" y="6" width="20" height="12" rx="5"/><line x1="7" y1="12" x2="11" y2="12"/><line x1="9" y1="10" x2="9" y2="14"/><circle cx="15.5" cy="11" r="0.8"/><circle cx="17.5" cy="13" r="0.8"/></svg>
+          </button>
           <button id="btn-screen-pause" type="button" class="btn-chip icon-only" title="Пауза">
             <svg viewBox="0 0 24 24" class="svg-icon-sm"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
           </button>
@@ -371,6 +379,172 @@
       </div>
     </div>
   </div>
+
+  <!-- Steam-Style Fullscreen Game Mode Overlay -->
+  <section id="game-overlay" class="game-overlay hidden" aria-label="Игровой режим">
+    <div id="game-screen-wrap" class="game-screen-wrap">
+      <img id="game-screen-img" alt="Экран ПК" draggable="false">
+      <div id="game-status-banner" class="game-status-banner hidden">Подключение к экрану ПК...</div>
+    </div>
+
+    <!-- Background touch layer for FPS mouse look / direct tap -->
+    <div id="game-look-layer" class="game-look-layer" aria-hidden="true"></div>
+
+    <!-- Top floating utility bar -->
+    <div class="game-topbar">
+      <div class="game-topbar-left">
+        <button id="btn-game-menu" type="button" class="game-steam-btn" title="Меню Steam" aria-label="Меню игрового режима">⋯</button>
+        <div id="game-fps-pill" class="game-fps-pill"><span class="live-dot"></span><span id="game-fps-text">LIVE</span></div>
+      </div>
+
+      <div class="game-topbar-center" id="game-util-bar">
+        <button type="button" class="game-util-btn" data-gkey="tab">Tab</button>
+        <button type="button" class="game-util-btn" data-gkey="esc">Esc</button>
+        <button type="button" class="game-util-btn" id="btn-game-sprint-lock">Shift</button>
+        <button type="button" class="game-util-btn" data-gkey="ctrl">Ctrl</button>
+      </div>
+
+      <div class="game-topbar-right">
+        <button id="btn-game-kb" type="button" class="game-util-btn icon-sq" title="Клавиатура" aria-label="Клавиатура">
+          <svg viewBox="0 0 24 24" class="svg-icon-sm"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/></svg>
+        </button>
+        <button id="btn-game-exit-quick" type="button" class="game-util-btn icon-sq game-exit-x" title="Выйти" aria-label="Выйти из игрового режима">✕</button>
+      </div>
+    </div>
+
+    <!-- Inline keyboard bar for game chat / search -->
+    <form id="game-kb-bar" class="game-kb-bar hidden" autocomplete="off">
+      <input id="game-kb-input" type="text" placeholder="Ввод текста в игру..." enterkeyhint="send">
+      <button type="submit" class="btn-primary btn-sm">Отпр.</button>
+    </form>
+
+    <!-- Edit Layout Banner -->
+    <div id="game-edit-banner" class="game-edit-banner hidden">
+      <span>Перетаскивайте блоки кнопок</span>
+      <button id="btn-game-layout-reset" type="button" class="btn-chip btn-sm">Сброс</button>
+      <button id="btn-game-layout-done" type="button" class="btn-primary btn-sm">Готово</button>
+    </div>
+
+    <!-- Draggable Steam Controller Clusters -->
+    <div id="game-controls" class="game-controls">
+      <!-- Left Shoulders: LT / LB -->
+      <div class="game-cluster gc-l-shoulders" data-cluster="l-shoulders">
+        <button type="button" class="game-trig" data-grole="lt">
+          <span class="g-main">LT</span><span class="g-sub" data-glegend="lt">ПКМ</span>
+        </button>
+        <button type="button" class="game-bump" data-grole="lb">
+          <span class="g-main">LB</span><span class="g-sub" data-glegend="lb">Q</span>
+        </button>
+      </div>
+
+      <!-- Right Shoulders: RT / RB -->
+      <div class="game-cluster gc-r-shoulders" data-cluster="r-shoulders">
+        <button type="button" class="game-bump" data-grole="rb">
+          <span class="g-main">RB</span><span class="g-sub" data-glegend="rb">E</span>
+        </button>
+        <button type="button" class="game-trig game-trig-fire" data-grole="rt">
+          <span class="g-main">RT</span><span class="g-sub" data-glegend="rt">ЛКМ</span>
+        </button>
+      </div>
+
+      <!-- Virtual Analog Left Stick -->
+      <div class="game-cluster gc-l-stick" data-cluster="l-stick">
+        <div id="game-stick-base" class="game-stick-base">
+          <span class="stick-tick tick-n">W</span>
+          <span class="stick-tick tick-s">S</span>
+          <span class="stick-tick tick-w">A</span>
+          <span class="stick-tick tick-e">D</span>
+          <div id="game-stick-knob" class="game-stick-knob"></div>
+        </div>
+      </div>
+
+      <!-- 4-way Steam D-Pad -->
+      <div class="game-cluster gc-dpad" data-cluster="dpad">
+        <div class="game-dpad">
+          <button type="button" class="dpad-btn dpad-up" data-grole="du"><span class="g-main">▲</span><span class="g-sub" data-glegend="du">1</span></button>
+          <button type="button" class="dpad-btn dpad-left" data-grole="dl"><span class="g-main">◀</span><span class="g-sub" data-glegend="dl">3</span></button>
+          <div class="dpad-center"></div>
+          <button type="button" class="dpad-btn dpad-right" data-grole="dr"><span class="g-main">▶</span><span class="g-sub" data-glegend="dr">4</span></button>
+          <button type="button" class="dpad-btn dpad-down" data-grole="dd"><span class="g-main">▼</span><span class="g-sub" data-glegend="dd">2</span></button>
+        </div>
+      </div>
+
+      <!-- Steam / Xbox ABXY Diamond -->
+      <div class="game-cluster gc-abxy" data-cluster="abxy">
+        <div class="game-abxy">
+          <button type="button" class="abxy-btn abxy-y" data-grole="y"><span class="g-main">Y</span><span class="g-sub" data-glegend="y">F</span></button>
+          <button type="button" class="abxy-btn abxy-x" data-grole="x"><span class="g-main">X</span><span class="g-sub" data-glegend="x">R</span></button>
+          <button type="button" class="abxy-btn abxy-b" data-grole="b"><span class="g-main">B</span><span class="g-sub" data-glegend="b">C</span></button>
+          <button type="button" class="abxy-btn abxy-a" data-grole="a"><span class="g-main">A</span><span class="g-sub" data-glegend="a">Space</span></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Steam [...] Quick Settings Drawer -->
+    <div id="game-menu-sheet" class="game-menu-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="game-menu-card glass">
+        <div class="game-menu-head">
+          <h3>Игровой режим</h3>
+          <button id="btn-game-menu-close" type="button" class="game-util-btn icon-sq">✕</button>
+        </div>
+
+        <div class="game-menu-section">
+          <span class="game-menu-label">Раскладка кнопок</span>
+          <div class="game-seg-row" id="game-preset-row">
+            <button type="button" data-gpreset="shooter" class="active">Шутер (WASD + Мышь)</button>
+            <button type="button" data-gpreset="arcade">Аркада (Стрелки)</button>
+          </div>
+        </div>
+
+        <div class="game-menu-section">
+          <span class="game-menu-label">Правая область экрана</span>
+          <div class="game-seg-row" id="game-touchmode-row">
+            <button type="button" data-gtouch="look" class="active">Камера (FPS)</button>
+            <button type="button" data-gtouch="tap">Курсор (Тап)</button>
+          </div>
+        </div>
+
+        <div class="game-menu-section">
+          <span class="game-menu-label">Качество потока</span>
+          <div class="game-seg-row game-seg-4" id="game-quality-row">
+            <button type="button" data-gq="game" class="active">30 FPS</button>
+            <button type="button" data-gq="balanced">Баланс</button>
+            <button type="button" data-gq="sharp">Чётко</button>
+            <button type="button" data-gq="eco">4G</button>
+          </div>
+        </div>
+
+        <div class="game-menu-section">
+          <span class="game-menu-label">Масштаб экрана</span>
+          <div class="game-seg-row" id="game-fit-row">
+            <button type="button" data-gfit="contain" class="active">По экрану</button>
+            <button type="button" data-gfit="cover">Заполнить</button>
+          </div>
+        </div>
+
+        <label class="game-menu-toggle">
+          <span>Авто-спринт на краю стика (Shift)</span>
+          <input id="chk-game-autosprint" type="checkbox" checked>
+        </label>
+
+        <div class="game-menu-slider">
+          <div><span>Прозрачность кнопок</span><strong id="game-opacity-val">72%</strong></div>
+          <input id="rng-game-opacity" type="range" min="25" max="100" step="1" value="72">
+        </div>
+
+        <div class="game-menu-slider">
+          <div><span>Чувствительность камеры</span><strong id="game-look-val">1.6×</strong></div>
+          <input id="rng-game-look" type="range" min="0.5" max="3.5" step="0.1" value="1.6">
+        </div>
+
+        <div class="game-menu-actions">
+          <button id="btn-game-edit-layout" type="button" class="btn-secondary">Двигать кнопки</button>
+          <button id="btn-game-toggle-hud" type="button" class="btn-secondary">Скрыть кнопки</button>
+          <button id="btn-game-exit" type="button" class="btn-danger">Выйти</button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <script src="/app.js"></script>
 </body>

@@ -30,6 +30,7 @@ public sealed class LocalDesktopBridge : IDesktopBridge
     public void MouseAction(string button, string action) => _input.MouseAction(button, action);
     public void Scroll(int deltaX, int deltaY) => _input.Scroll(deltaX, deltaY);
     public void TypeText(string text) => _input.TypeText(text);
+    public void KeyAction(string key, bool down) => _input.KeyAction(key, down);
     public void SendKeyCombo(IReadOnlyList<string> keys) => _input.SendKeyCombo(keys);
 
     public IReadOnlyList<MonitorInfo> GetMonitors() => _screen.GetMonitors();

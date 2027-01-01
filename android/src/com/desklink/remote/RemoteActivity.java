@@ -6,10 +6,15 @@ import android.app.DownloadManager;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -32,10 +37,16 @@ public final class RemoteActivity extends Activity {
     private WebView webView;
     private View loadingOverlay;
     private View errorOverlay;
+    private View splashOverlay;
     private TextView tvErrorDetail;
     private ValueCallback<Uri[]> fileCallback;
     private String currentUrl = "";
     private boolean pageFailed;
+    private boolean pageFinishedOnce;
+    private boolean playSplash;
+    private boolean splashMinDone;
+    private boolean splashDismissed;
+    private volatile boolean gameModeActive;
     private long lastBackPressMs;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -55,7 +66,19 @@ public final class RemoteActivity extends Activity {
         webView = findViewById(R.id.web_view);
         loadingOverlay = findViewById(R.id.loading_overlay);
         errorOverlay = findViewById(R.id.error_overlay);
+        splashOverlay = findViewById(R.id.startup_splash);
         tvErrorDetail = findViewById(R.id.tv_error_detail);
+
+        playSplash = getIntent().getBooleanExtra(ConnectActivity.EXTRA_PLAY_SPLASH, false);
+        if (playSplash && splashOverlay != null) {
+            loadingOverlay.setVisibility(View.GONE);
+            StartupAnimator.play(splashOverlay, () -> {
+                splashMinDone = true;
+                maybeDismissSplash();
+            });
+        } else if (splashOverlay != null) {
+            splashOverlay.setVisibility(View.GONE);
+        }
 
         Button btnRetry = findViewById(R.id.btn_err_retry);
         Button btnSwitch = findViewById(R.id.btn_err_switch);
@@ -69,7 +92,7 @@ public final class RemoteActivity extends Activity {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
-        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.4.0");
+        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.5.0");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -82,6 +105,7 @@ public final class RemoteActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
+                pageFinishedOnce = true;
                 if (!pageFailed) {
                     hideLoadingOverlay();
                     String origin = ServerPrefs.normalizeOrigin(url);
@@ -89,6 +113,7 @@ public final class RemoteActivity extends Activity {
                         prefs.setLastUrl(origin);
                     }
                 }
+                maybeDismissSplash();
             }
 
             @Override
@@ -96,6 +121,7 @@ public final class RemoteActivity extends Activity {
                 if (request.isForMainFrame()) {
                     pageFailed = true;
                     showErrorOverlay("Не удалось открыть " + currentUrl + "\n" + error.getDescription());
+                    maybeDismissSplash();
                 }
             }
         });
@@ -168,12 +194,78 @@ public final class RemoteActivity extends Activity {
         });
     }
 
+    private void maybeDismissSplash() {
+        if (!playSplash || splashDismissed || splashOverlay == null) return;
+        if (!splashMinDone) return;
+        if (!pageFinishedOnce && !pageFailed) return;
+        splashDismissed = true;
+        runOnUiThread(() -> StartupAnimator.dismiss(splashOverlay, null));
+    }
+
     private void reloadTarget() {
         pageFailed = false;
         errorOverlay.setVisibility(View.GONE);
-        loadingOverlay.setAlpha(1f);
-        loadingOverlay.setVisibility(View.VISIBLE);
+        if (!playSplash || splashDismissed) {
+            loadingOverlay.setAlpha(1f);
+            loadingOverlay.setVisibility(View.VISIBLE);
+        }
         webView.loadUrl(currentUrl);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyGameMode(boolean enabled) {
+        gameModeActive = enabled;
+        setRequestedOrientation(enabled
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+
+        if (enabled) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = enabled
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            getWindow().setAttributes(lp);
+        }
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(!enabled);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                if (enabled) {
+                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                } else {
+                    controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                }
+            }
+        } else {
+            View decor = getWindow().getDecorView();
+            if (enabled) {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            } else {
+                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            }
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && gameModeActive) {
+            applyGameMode(true);
+        }
     }
 
     private void hideLoadingOverlay() {
@@ -221,6 +313,10 @@ public final class RemoteActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (gameModeActive && webView != null) {
+            webView.evaluateJavascript("window.DeskLinkExitGameMode && window.DeskLinkExitGameMode()", null);
+            return;
+        }
         if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
             openServerPicker();
             return;
@@ -284,6 +380,11 @@ public final class RemoteActivity extends Activity {
         @JavascriptInterface
         public void clearUnlockConfig(String machineId) {
             secretStore.clearUnlockConfig(machineId);
+        }
+
+        @JavascriptInterface
+        public void setGameMode(boolean enabled) {
+            runOnUiThread(() -> applyGameMode(enabled));
         }
     }
 }

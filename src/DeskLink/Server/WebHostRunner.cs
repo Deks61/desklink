@@ -574,6 +574,24 @@ public sealed class WebHostRunner : IAsyncDisposable
             catch (WebSocketException) { }
         }, cts.Token);
 
+        var heldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var heldButtons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void ReleaseAllHeld()
+        {
+            foreach (string k in heldKeys)
+            {
+                try { _desktop.KeyAction(k, false); } catch { }
+            }
+            heldKeys.Clear();
+
+            foreach (string b in heldButtons)
+            {
+                try { _desktop.MouseAction(b, "up"); } catch { }
+            }
+            heldButtons.Clear();
+        }
+
         var buffer = new byte[16 * 1024];
         try
         {
@@ -608,7 +626,37 @@ public sealed class WebHostRunner : IAsyncDisposable
                     case "down":
                     case "up":
                         string btn = root.TryGetProperty("b", out var bP) ? (bP.GetString() ?? "left") : "left";
+                        if (msgType == "down")
+                            heldButtons.Add(btn);
+                        else if (msgType == "up")
+                            heldButtons.Remove(btn);
                         _desktop.MouseAction(btn, msgType);
+                        break;
+
+                    case "keydown":
+                    {
+                        string keyName = root.TryGetProperty("k", out var kdP) ? (kdP.GetString() ?? string.Empty) : string.Empty;
+                        if (InputService.IsKnownKey(keyName))
+                        {
+                            _desktop.KeyAction(keyName, true);
+                            heldKeys.Add(keyName);
+                        }
+                        break;
+                    }
+
+                    case "keyup":
+                    {
+                        string keyName = root.TryGetProperty("k", out var kuP) ? (kuP.GetString() ?? string.Empty) : string.Empty;
+                        if (InputService.IsKnownKey(keyName))
+                        {
+                            _desktop.KeyAction(keyName, false);
+                            heldKeys.Remove(keyName);
+                        }
+                        break;
+                    }
+
+                    case "release_all":
+                        ReleaseAllHeld();
                         break;
 
                     case "scroll":
@@ -653,6 +701,7 @@ public sealed class WebHostRunner : IAsyncDisposable
         catch (JsonException) { }
         finally
         {
+            ReleaseAllHeld();
             cts.Cancel();
             try { await desktopPollTask; } catch { }
         }
@@ -731,7 +780,7 @@ public sealed class WebHostRunner : IAsyncDisposable
                 lock (stateSync)
                 {
                     monitor = state.Monitor;
-                    fps = Math.Clamp(state.Fps, 1, 30);
+                    fps = Math.Clamp(state.Fps, 1, 45);
                     quality = Math.Clamp(state.Quality, 20, 95);
                     scale = Math.Clamp(state.Scale, 0.25, 1.0);
                     paused = state.Paused;
@@ -808,7 +857,7 @@ public sealed class WebHostRunner : IAsyncDisposable
                             if (root.TryGetProperty("monitor", out var mP))
                                 state.Monitor = Math.Max(0, mP.GetInt32());
                             if (root.TryGetProperty("fps", out var fP))
-                                state.Fps = Math.Clamp(fP.GetInt32(), 1, 30);
+                                state.Fps = Math.Clamp(fP.GetInt32(), 1, 45);
                             if (root.TryGetProperty("quality", out var qP))
                                 state.Quality = Math.Clamp(qP.GetInt32(), 20, 95);
                             if (root.TryGetProperty("scale", out var scP))

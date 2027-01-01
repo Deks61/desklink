@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private UpdateReleaseInfo? _pendingUpdate;
     private bool _allowClose;
     private bool _updatingUi;
+    private bool _startupIntroPlayed;
     private int _activeTab;
 
     public MainWindow(IDeskLinkController controller, Action<IDeskLinkController> switchControllerCallback)
@@ -47,7 +48,15 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => WindowStyleHelper.ApplyWindows11Frame(this);
         Loaded += (_, _) =>
         {
-            PlayFadeIn();
+            if (!_startupIntroPlayed)
+            {
+                _startupIntroPlayed = true;
+                PlayStartupIntro();
+            }
+            else
+            {
+                PlayFadeIn();
+            }
             _ = SilentUpdateCheckAsync();
         };
 
@@ -87,6 +96,7 @@ public partial class MainWindow : Window
     public void ShowAndAnimate()
     {
         SyncExternalState();
+        IntroOverlay.Visibility = Visibility.Collapsed;
         if (!IsVisible)
         {
             Opacity = 0;
@@ -169,6 +179,81 @@ public partial class MainWindow : Window
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         BeginAnimation(OpacityProperty, anim);
+    }
+
+    private void PlayStartupIntro()
+    {
+        IntroOverlay.Visibility = Visibility.Visible;
+        IntroOverlay.Opacity = 1;
+        IntroOverlayScale.ScaleX = 1;
+        IntroOverlayScale.ScaleY = 1;
+
+        var cubicOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var popOut = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.55 };
+
+        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = cubicOut });
+
+        IntroLogoTile.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = cubicOut });
+        var logoScale = new DoubleAnimation(0.62, 1.0, TimeSpan.FromMilliseconds(380)) { EasingFunction = popOut };
+        IntroLogoScale.BeginAnimation(ScaleTransform.ScaleXProperty, logoScale);
+        IntroLogoScale.BeginAnimation(ScaleTransform.ScaleYProperty, logoScale);
+
+        IntroPulseRing.BeginAnimation(OpacityProperty, new DoubleAnimation(0.75, 0, TimeSpan.FromMilliseconds(680)) { EasingFunction = cubicOut });
+        var ringScale = new DoubleAnimation(0.72, 1.65, TimeSpan.FromMilliseconds(680)) { EasingFunction = cubicOut };
+        IntroRingScale.BeginAnimation(ScaleTransform.ScaleXProperty, ringScale);
+        IntroRingScale.BeginAnimation(ScaleTransform.ScaleYProperty, ringScale);
+
+        IntroTextWrap.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(110),
+            EasingFunction = cubicOut
+        });
+        IntroTextShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(300))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(110),
+            EasingFunction = cubicOut
+        });
+
+        IntroBarScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(180),
+            EasingFunction = cubicOut
+        });
+
+        var dismissTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(760) };
+        dismissTimer.Tick += (_, _) =>
+        {
+            dismissTimer.Stop();
+            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = cubicOut };
+            fadeOut.Completed += (_, _) => IntroOverlay.Visibility = Visibility.Collapsed;
+            IntroOverlay.BeginAnimation(OpacityProperty, fadeOut);
+
+            var scaleOut = new DoubleAnimation(1.0, 1.04, TimeSpan.FromMilliseconds(260)) { EasingFunction = cubicOut };
+            IntroOverlayScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleOut);
+            IntroOverlayScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleOut);
+
+            StaggerCardIn(CardQr, CardQrShift, 0);
+            StaggerCardIn(CardTunnel, CardTunnelShift, 65);
+            StaggerCardIn(CardPin, CardPinShift, 130);
+        };
+        dismissTimer.Start();
+    }
+
+    private static void StaggerCardIn(UIElement card, TranslateTransform shift, int delayMs)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        card.Opacity = 0;
+        shift.Y = 16;
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(delayMs),
+            EasingFunction = ease
+        });
+        shift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(300))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(delayMs),
+            EasingFunction = ease
+        });
     }
 
     private void SwitchTab(int index)

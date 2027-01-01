@@ -290,6 +290,14 @@ internal static class DesktopAgentServer
                     return "{\"ok\":true}";
                 }
 
+                case "key_state":
+                {
+                    string key = root.TryGetProperty("key", out var k1) ? k1.GetString() ?? "" : "";
+                    bool down = root.TryGetProperty("down", out var d1) && d1.GetBoolean();
+                    EnqueueInput(inputQueue, () => inputService.KeyAction(key, down));
+                    return "{\"ok\":true}";
+                }
+
                 case "key":
                 {
                     var keys = new List<string>();

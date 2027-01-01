@@ -104,4 +104,8 @@
         </LinearLayout>
     </LinearLayout>
 
+    <include
+        layout="@layout/view_startup_splash"
+        android:visibility="gone" />
+
 </FrameLayout>

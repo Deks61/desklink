@@ -145,7 +145,10 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Left card: QR Code -->
-                <Border Grid.Column="0" Style="{StaticResource CardStyle}">
+                <Border x:Name="CardQr" Grid.Column="0" Style="{StaticResource CardStyle}">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="CardQrShift" Y="0" />
+                    </Border.RenderTransform>
                     <StackPanel>
                         <TextBlock Style="{StaticResource SectionLabel}" Text="БЫСТРОЕ ПОДКЛЮЧЕНИЕ" />
                         <Border CornerRadius="16" Background="White" Padding="10" HorizontalAlignment="Center" Margin="0,2,0,12">
@@ -208,7 +211,10 @@
                     </Grid.RowDefinitions>
 
                     <!-- Tunnel card -->
-                    <Border Grid.Row="0" Style="{StaticResource CardStyle}">
+                    <Border x:Name="CardTunnel" Grid.Row="0" Style="{StaticResource CardStyle}">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="CardTunnelShift" Y="0" />
+                        </Border.RenderTransform>
                         <StackPanel>
                             <TextBlock Style="{StaticResource SectionLabel}" Text="УДАЛЁННЫЙ ДОСТУП · 4G / 5G (БЕСПЛАТНО)" />
                             <TextBlock Text="Подключайся к ПК откуда угодно без подписок — при включении QR автоматически переключится на HTTPS."
@@ -248,7 +254,10 @@
                     </Border>
 
                     <!-- Security & PIN card -->
-                    <Border Grid.Row="2" Style="{StaticResource CardStyle}">
+                    <Border x:Name="CardPin" Grid.Row="2" Style="{StaticResource CardStyle}">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="CardPinShift" Y="0" />
+                        </Border.RenderTransform>
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -539,7 +548,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Style="{StaticResource SectionLabel}" Text="ОБНОВЛЕНИЯ (GITHUB RELEASES)" />
-                                    <TextBlock x:Name="TxtUpdateStatus" Text="Текущая версия: v1.4.0"
+                                    <TextBlock x:Name="TxtUpdateStatus" Text="Текущая версия: v1.5.0"
                                                FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" FontSize="13" />
                                     <TextBlock Text="Проверяет новые релизы на github.com/Deks61/desklink с проверкой SHA-256."
                                                Foreground="{StaticResource MutedBrush}" FontSize="11.2" TextWrapping="Wrap" Margin="0,2,0,0" />
@@ -558,7 +567,7 @@
                         <Border Background="#0E1420" BorderBrush="#1C2638" BorderThickness="1" CornerRadius="14" Padding="16,12" Margin="0,0,0,6">
                             <Grid>
                                 <StackPanel>
-                                    <TextBlock x:Name="TxtVersionLabel" Text="DeskLink v1.4.0" FontWeight="SemiBold" FontSize="12.5"
+                                    <TextBlock x:Name="TxtVersionLabel" Text="DeskLink v1.5.0" FontWeight="SemiBold" FontSize="12.5"
                                                Foreground="{StaticResource TextBrush}" />
                                     <TextBlock x:Name="TxtConfigPath" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" />
                                 </StackPanel>
@@ -581,6 +590,77 @@
                 <TextBlock x:Name="TxtToast" Text="" FontSize="12" FontWeight="SemiBold"
                            Foreground="{StaticResource TextBrush}" />
             </Border>
+        </Grid>
+
+        <!-- Startup Intro Splash Overlay -->
+        <Grid x:Name="IntroOverlay" Grid.Row="0" Grid.RowSpan="2" Panel.ZIndex="99"
+              RenderTransformOrigin="0.5,0.5" IsHitTestVisible="True">
+            <Grid.RenderTransform>
+                <ScaleTransform x:Name="IntroOverlayScale" ScaleX="1" ScaleY="1" />
+            </Grid.RenderTransform>
+            <Grid.Background>
+                <RadialGradientBrush Center="0.5,0.44" RadiusX="0.65" RadiusY="0.65">
+                    <GradientStop Color="#1A2E52" Offset="0" />
+                    <GradientStop Color="#0A0E16" Offset="1" />
+                </RadialGradientBrush>
+            </Grid.Background>
+
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid Width="132" Height="132" HorizontalAlignment="Center" Margin="0,0,0,16">
+                    <Ellipse x:Name="IntroPulseRing" Width="96" Height="96"
+                             Stroke="#4F8CFF" StrokeThickness="2" Opacity="0"
+                             RenderTransformOrigin="0.5,0.5">
+                        <Ellipse.RenderTransform>
+                            <ScaleTransform x:Name="IntroRingScale" ScaleX="0.72" ScaleY="0.72" />
+                        </Ellipse.RenderTransform>
+                    </Ellipse>
+
+                    <Border x:Name="IntroLogoTile" Width="76" Height="76" CornerRadius="22"
+                            Background="#13203A" BorderBrush="#284577" BorderThickness="1.5"
+                            Opacity="0" RenderTransformOrigin="0.5,0.5">
+                        <Border.Effect>
+                            <DropShadowEffect Color="#4F8CFF" BlurRadius="28" ShadowDepth="0" Opacity="0.35" />
+                        </Border.Effect>
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="IntroLogoScale" ScaleX="0.62" ScaleY="0.62" />
+                        </Border.RenderTransform>
+                        <Canvas Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M4,8 H30 V27 H4 Z" Stroke="#4F8CFF" StrokeThickness="3"
+                                  StrokeLineJoin="Round" Fill="Transparent" />
+                            <Path Data="M17,27 V34 M11,34 H23" Stroke="#38D9A9" StrokeThickness="2.8"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Border Canvas.Left="26" Canvas.Top="16" Width="14" Height="22"
+                                    CornerRadius="3.5" Background="#0E1420" BorderBrush="#38D9A9" BorderThickness="2.6" />
+                        </Canvas>
+                    </Border>
+                </Grid>
+
+                <StackPanel x:Name="IntroTextWrap" Opacity="0" HorizontalAlignment="Center">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="IntroTextShift" Y="16" />
+                    </StackPanel.RenderTransform>
+                    <TextBlock Text="DeskLink" FontSize="26" FontWeight="Bold"
+                               Foreground="{StaticResource TextBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Локальный пульт и игровой режим" FontSize="12.5"
+                               Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                </StackPanel>
+
+                <Border Width="132" Height="3.5" CornerRadius="2" Background="#1A263B"
+                        Margin="0,24,0,0" HorizontalAlignment="Center" ClipToBounds="True">
+                    <Border x:Name="IntroBar" Width="132" Height="3.5" CornerRadius="2"
+                            RenderTransformOrigin="0,0.5">
+                        <Border.RenderTransform>
+                            <ScaleTransform x:Name="IntroBarScale" ScaleX="0" ScaleY="1" />
+                        </Border.RenderTransform>
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                <GradientStop Color="#4F8CFF" Offset="0" />
+                                <GradientStop Color="#38D9A9" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                </Border>
+            </StackPanel>
         </Grid>
     </Grid>
 </Window>

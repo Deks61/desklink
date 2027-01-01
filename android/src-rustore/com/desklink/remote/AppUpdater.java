@@ -5,7 +5,7 @@ import android.content.Context;
 import java.io.File;
 
 public final class AppUpdater {
-    public static final String CURRENT_VERSION = "1.4.0";
+    public static final String CURRENT_VERSION = "1.5.0";
     public static final boolean SELF_UPDATE_ENABLED = false;
 
     public static final class ReleaseInfo {

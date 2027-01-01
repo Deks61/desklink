@@ -80,6 +80,9 @@ internal sealed class SessionAgentDesktopBridge : IDesktopBridge
     public void TypeText(string text) =>
         SendCtrlFire(new { cmd = "text", text });
 
+    public void KeyAction(string key, bool down) =>
+        SendCtrlFire(new { cmd = "key_state", key, down });
+
     public void SendKeyCombo(IReadOnlyList<string> keys) =>
         SendCtrlFire(new { cmd = "key", keys });
 

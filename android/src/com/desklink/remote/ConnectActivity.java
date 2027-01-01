@@ -25,6 +25,7 @@ public final class ConnectActivity extends Activity {
     public static final String EXTRA_SKIP_AUTO = "skip_auto";
     public static final String EXTRA_TARGET_URL = "target_url";
     public static final String EXTRA_TARGET_NAME = "target_name";
+    public static final String EXTRA_PLAY_SPLASH = "play_splash";
 
     private ServerPrefs prefs;
     private View scanDot;
@@ -56,7 +57,7 @@ public final class ConnectActivity extends Activity {
 
         String lastUrl = prefs.getLastUrl();
         if (!skipAuto && prefs.isAutoConnect() && !lastUrl.isEmpty()) {
-            openRemote(lastUrl, "");
+            openRemote(lastUrl, "", true);
             return;
         }
 
@@ -106,20 +107,37 @@ public final class ConnectActivity extends Activity {
             return false;
         });
 
-        animateCardIn(findViewById(R.id.card_discovery), 0);
-        animateCardIn(findViewById(R.id.card_manual), 70);
-        animateCardIn(findViewById(R.id.card_saved), 140);
-
         dotPulse = ObjectAnimator.ofFloat(scanDot, "alpha", 1f, 0.25f);
         dotPulse.setDuration(750);
         dotPulse.setRepeatMode(ValueAnimator.REVERSE);
         dotPulse.setRepeatCount(ValueAnimator.INFINITE);
+
+        View splashRoot = findViewById(R.id.startup_splash);
+        if (!skipAuto && splashRoot != null) {
+            StartupAnimator.play(splashRoot, () -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    StartupAnimator.dismiss(splashRoot, this::animateCardsIn);
+                }
+            });
+        } else {
+            if (splashRoot != null) splashRoot.setVisibility(View.GONE);
+            animateCardsIn();
+        }
 
         renderSavedServers();
         startLanScan();
         if (AppUpdater.SELF_UPDATE_ENABLED) {
             checkForUpdates(true);
         }
+    }
+
+    private void animateCardsIn() {
+        View c1 = findViewById(R.id.card_discovery);
+        View c2 = findViewById(R.id.card_manual);
+        View c3 = findViewById(R.id.card_saved);
+        if (c1 != null) animateCardIn(c1, 0);
+        if (c2 != null) animateCardIn(c2, 70);
+        if (c3 != null) animateCardIn(c3, 140);
     }
 
     @Override
@@ -368,6 +386,10 @@ public final class ConnectActivity extends Activity {
     }
 
     private void openRemote(String url, String name) {
+        openRemote(url, name, false);
+    }
+
+    private void openRemote(String url, String name, boolean playSplash) {
         String origin = ServerPrefs.normalizeOrigin(url);
         if (!origin.isEmpty()) {
             prefs.setLastUrl(origin);
@@ -376,7 +398,13 @@ public final class ConnectActivity extends Activity {
         Intent intent = new Intent(this, RemoteActivity.class);
         intent.putExtra(EXTRA_TARGET_URL, url);
         intent.putExtra(EXTRA_TARGET_NAME, name);
+        if (playSplash) {
+            intent.putExtra(EXTRA_PLAY_SPLASH, true);
+        }
         startActivity(intent);
+        if (playSplash) {
+            overridePendingTransition(0, 0);
+        }
         finish();
     }
 

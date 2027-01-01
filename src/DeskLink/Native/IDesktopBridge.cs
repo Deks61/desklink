@@ -10,6 +10,7 @@ public interface IDesktopBridge : IDisposable
     void MouseAction(string button, string action);
     void Scroll(int deltaX, int deltaY);
     void TypeText(string text);
+    void KeyAction(string key, bool down);
     void SendKeyCombo(IReadOnlyList<string> keys);
 
     IReadOnlyList<MonitorInfo> GetMonitors();

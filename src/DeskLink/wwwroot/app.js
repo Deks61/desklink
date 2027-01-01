@@ -4,7 +4,47 @@
   const PRESETS = {
     eco: { fps: 5, quality: 45, scale: 0.5 },
     balanced: { fps: 10, quality: 65, scale: 0.75 },
-    sharp: { fps: 15, quality: 80, scale: 1.0 }
+    sharp: { fps: 15, quality: 80, scale: 1.0 },
+    game: { fps: 30, quality: 58, scale: 0.7 }
+  };
+
+  const GAME_PRESETS = {
+    shooter: {
+      stick: { up: 'w', down: 's', left: 'a', right: 'd' },
+      stickLabels: ['W', 'S', 'A', 'D'],
+      roles: {
+        a: { type: 'key', code: 'space', label: 'Space' },
+        b: { type: 'key', code: 'c', label: 'C' },
+        x: { type: 'key', code: 'r', label: 'R' },
+        y: { type: 'key', code: 'f', label: 'F' },
+        lt: { type: 'mouse', code: 'right', label: 'ПКМ' },
+        lb: { type: 'key', code: 'q', label: 'Q' },
+        rt: { type: 'mouse', code: 'left', label: 'ЛКМ' },
+        rb: { type: 'key', code: 'e', label: 'E' },
+        du: { type: 'key', code: '1', label: '1' },
+        dd: { type: 'key', code: '2', label: '2' },
+        dl: { type: 'key', code: '3', label: '3' },
+        dr: { type: 'key', code: '4', label: '4' }
+      }
+    },
+    arcade: {
+      stick: { up: 'up', down: 'down', left: 'left', right: 'right' },
+      stickLabels: ['▲', '▼', '◀', '▶'],
+      roles: {
+        a: { type: 'key', code: 'space', label: 'Space' },
+        b: { type: 'key', code: 'esc', label: 'Esc' },
+        x: { type: 'key', code: 'z', label: 'Z' },
+        y: { type: 'key', code: 'x', label: 'X' },
+        lt: { type: 'key', code: 'lshift', label: 'Shift' },
+        lb: { type: 'key', code: 'q', label: 'Q' },
+        rt: { type: 'key', code: 'enter', label: 'Enter' },
+        rb: { type: 'key', code: 'e', label: 'E' },
+        du: { type: 'key', code: 'w', label: 'W' },
+        dd: { type: 'key', code: 's', label: 'S' },
+        dl: { type: 'key', code: 'a', label: 'A' },
+        dr: { type: 'key', code: 'd', label: 'D' }
+      }
+    }
   };
 
   const state = {
@@ -33,7 +73,9 @@
     powerTimerTarget: null,
     powerTimerAction: null,
     powerTimerTick: null,
-    confirmCallback: null
+    confirmCallback: null,
+    gameMode: false,
+    prevPresetBeforeGame: 'balanced'
   };
 
   const $ = (id) => document.getElementById(id);
@@ -250,8 +292,12 @@
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopScreenWs();
-    else if (state.authenticated && state.activeTab === 'screen') startScreenWs();
+    if (document.hidden) {
+      if (state.gameMode) releaseAllGameInputs();
+      stopScreenWs();
+    } else if (state.authenticated && (state.activeTab === 'screen' || state.gameMode)) {
+      startScreenWs();
+    }
   });
 
   // Control WebSocket
@@ -282,6 +328,7 @@
     };
     ws.onclose = () => {
       if (state.controlWs === ws) state.controlWs = null;
+      releaseAllGameInputsLocalOnly();
       setConnDot('offline');
       if (state.authenticated) state.controlReconnectTimer = setTimeout(startControlWs, 2000);
     };
@@ -671,6 +718,10 @@
             screenStatus.textContent = msg.message || '';
             screenStatus.classList.remove('hidden');
             livePill.classList.add('hidden');
+            if (state.gameMode) {
+              const gBan = $('game-status-banner');
+              if (gBan) { gBan.textContent = msg.message || 'Экран недоступен'; gBan.classList.remove('hidden'); }
+            }
           }
         } catch {}
         return;
@@ -679,7 +730,14 @@
       const nextUrl = URL.createObjectURL(ev.data);
       const oldUrl = state.lastFrameUrl;
       state.lastFrameUrl = nextUrl;
-      screenImg.src = nextUrl;
+      if (state.gameMode) {
+        const gImg = $('game-screen-img');
+        if (gImg) gImg.src = nextUrl;
+        const gBan = $('game-status-banner');
+        if (gBan) gBan.classList.add('hidden');
+      } else {
+        screenImg.src = nextUrl;
+      }
       if (oldUrl) URL.revokeObjectURL(oldUrl);
       screenStatus.classList.add('hidden');
       livePill.classList.remove('hidden');
@@ -689,6 +747,8 @@
       if (now - state.fpsLastTime >= 1000) {
         const fps = Math.round((state.fpsFrames * 1000) / (now - state.fpsLastTime));
         fpsLabel.textContent = state.screenPaused ? 'PAUSE' : `LIVE · ${fps} FPS`;
+        const gFps = $('game-fps-text');
+        if (gFps) gFps.textContent = state.screenPaused ? 'PAUSE' : `${fps} FPS`;
         state.fpsFrames = 0;
         state.fpsLastTime = now;
       }
@@ -697,7 +757,7 @@
     ws.onclose = () => {
       if (state.screenWs === ws) state.screenWs = null;
       livePill.classList.add('hidden');
-      if (state.authenticated && state.activeTab === 'screen' && !document.hidden) {
+      if (state.authenticated && (state.activeTab === 'screen' || state.gameMode) && !document.hidden) {
         screenStatus.textContent = 'Поток закрыт';
         screenStatus.classList.remove('hidden');
       }
@@ -1323,6 +1383,596 @@
       populateMonitors(data.monitors);
     } catch {}
   }
+
+  // ===================================================================
+  // Steam-Style Fullscreen Game Mode Controller
+  // ===================================================================
+  const gameState = {
+    preset: localStorage.getItem('dl_game_preset') === 'arcade' ? 'arcade' : 'shooter',
+    touchMode: localStorage.getItem('dl_game_touch') === 'tap' ? 'tap' : 'look',
+    fit: localStorage.getItem('dl_game_fit') === 'cover' ? 'cover' : 'contain',
+    autoSprint: localStorage.getItem('dl_game_autosprint') !== '0',
+    opacity: Number(localStorage.getItem('dl_game_opacity')) || 72,
+    lookSens: Number(localStorage.getItem('dl_game_look')) || 1.6,
+    hudHidden: false,
+    editingLayout: false,
+    sprintLocked: false,
+    heldKeys: new Set(),
+    heldMouse: new Set(),
+    stickKeys: new Set()
+  };
+
+  function releaseAllGameInputsLocalOnly() {
+    gameState.heldKeys.clear();
+    gameState.heldMouse.clear();
+    gameState.stickKeys.clear();
+    gameState.sprintLocked = false;
+    const sl = $('btn-game-sprint-lock');
+    if (sl) sl.classList.remove('locked');
+    document.querySelectorAll('#game-overlay .pressed').forEach((el) => el.classList.remove('pressed'));
+  }
+
+  function releaseAllGameInputs() {
+    if (gameState.heldKeys.size > 0 || gameState.heldMouse.size > 0) {
+      sendCtrl({ t: 'release_all' });
+    }
+    releaseAllGameInputsLocalOnly();
+  }
+
+  function setGameKey(code, down) {
+    if (!code) return;
+    if (down) {
+      if (gameState.heldKeys.has(code)) return;
+      gameState.heldKeys.add(code);
+      sendCtrl({ t: 'keydown', k: code });
+    } else {
+      if (!gameState.heldKeys.has(code)) return;
+      gameState.heldKeys.delete(code);
+      sendCtrl({ t: 'keyup', k: code });
+    }
+  }
+
+  function setGameMouse(button, down) {
+    if (!button) return;
+    if (down) {
+      if (gameState.heldMouse.has(button)) return;
+      gameState.heldMouse.add(button);
+      sendCtrl({ t: 'down', b: button });
+    } else {
+      if (!gameState.heldMouse.has(button)) return;
+      gameState.heldMouse.delete(button);
+      sendCtrl({ t: 'up', b: button });
+    }
+  }
+
+  function applyGamePreset(presetName) {
+    gameState.preset = GAME_PRESETS[presetName] ? presetName : 'shooter';
+    localStorage.setItem('dl_game_preset', gameState.preset);
+    const preset = GAME_PRESETS[gameState.preset];
+
+    document.querySelectorAll('[data-glegend]').forEach((el) => {
+      const role = el.dataset.glegend;
+      if (preset.roles[role]) el.textContent = preset.roles[role].label;
+    });
+
+    const ticks = document.querySelectorAll('#game-stick-base .stick-tick');
+    if (ticks.length === 4) {
+      preset.stickLabels.forEach((lbl, idx) => { ticks[idx].textContent = lbl; });
+    }
+
+    document.querySelectorAll('#game-preset-row button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.gpreset === gameState.preset);
+    });
+  }
+
+  function applyGameOpacity(val) {
+    gameState.opacity = Math.max(25, Math.min(100, Number(val) || 72));
+    localStorage.setItem('dl_game_opacity', String(gameState.opacity));
+    $('game-overlay').style.setProperty('--game-ctrl-opacity', String(gameState.opacity / 100));
+    $('rng-game-opacity').value = String(gameState.opacity);
+    $('game-opacity-val').textContent = `${gameState.opacity}%`;
+  }
+
+  function applyGameLookSens(val) {
+    gameState.lookSens = Math.max(0.5, Math.min(3.5, Number(val) || 1.6));
+    localStorage.setItem('dl_game_look', String(gameState.lookSens));
+    $('rng-game-look').value = String(gameState.lookSens);
+    $('game-look-val').textContent = `${gameState.lookSens.toFixed(1)}×`;
+  }
+
+  function applyGameFit(fit) {
+    gameState.fit = fit === 'cover' ? 'cover' : 'contain';
+    localStorage.setItem('dl_game_fit', gameState.fit);
+    $('game-screen-wrap').classList.toggle('cover', gameState.fit === 'cover');
+    document.querySelectorAll('#game-fit-row button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.gfit === gameState.fit);
+    });
+  }
+
+  function applyGameTouchMode(mode) {
+    gameState.touchMode = mode === 'tap' ? 'tap' : 'look';
+    localStorage.setItem('dl_game_touch', gameState.touchMode);
+    document.querySelectorAll('#game-touchmode-row button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.gtouch === gameState.touchMode);
+    });
+  }
+
+  function loadGameLayout() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('dl_game_layout_v1') || '{}');
+      document.querySelectorAll('#game-controls .game-cluster').forEach((el) => {
+        const pos = saved[el.dataset.cluster];
+        if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+          el.style.setProperty('--tx', `${pos.x}px`);
+          el.style.setProperty('--ty', `${pos.y}px`);
+          el.dataset.tx = String(pos.x);
+          el.dataset.ty = String(pos.y);
+        }
+      });
+    } catch {}
+  }
+
+  function saveGameLayout() {
+    const out = {};
+    document.querySelectorAll('#game-controls .game-cluster').forEach((el) => {
+      out[el.dataset.cluster] = {
+        x: Number(el.dataset.tx) || 0,
+        y: Number(el.dataset.ty) || 0
+      };
+    });
+    try { localStorage.setItem('dl_game_layout_v1', JSON.stringify(out)); } catch {}
+  }
+
+  function resetGameLayout() {
+    try { localStorage.removeItem('dl_game_layout_v1'); } catch {}
+    document.querySelectorAll('#game-controls .game-cluster').forEach((el) => {
+      el.style.setProperty('--tx', '0px');
+      el.style.setProperty('--ty', '0px');
+      el.dataset.tx = '0';
+      el.dataset.ty = '0';
+    });
+  }
+
+  function setGameEditMode(editing) {
+    gameState.editingLayout = editing;
+    $('game-overlay').classList.toggle('editing', editing);
+    $('game-edit-banner').classList.toggle('hidden', !editing);
+    if (editing) {
+      gameState.hudHidden = false;
+      $('game-controls').classList.remove('hud-hidden');
+      $('btn-game-toggle-hud').textContent = 'Скрыть кнопки';
+      releaseAllGameInputs();
+    }
+  }
+
+  function enterGameMode() {
+    if (!state.authenticated || state.gameMode) return;
+    state.gameMode = true;
+    state.prevPresetBeforeGame = state.screenPreset;
+    state.screenPreset = 'game';
+    $('preset-select').value = 'game';
+    state.screenPaused = false;
+
+    applyGamePreset(gameState.preset);
+    applyGameOpacity(gameState.opacity);
+    applyGameLookSens(gameState.lookSens);
+    applyGameFit(gameState.fit);
+    applyGameTouchMode(gameState.touchMode);
+    $('chk-game-autosprint').checked = gameState.autoSprint;
+    loadGameLayout();
+
+    $('game-overlay').classList.remove('hidden');
+    $('game-menu-sheet').classList.add('hidden');
+    $('game-status-banner').classList.remove('hidden');
+    $('game-status-banner').textContent = 'Подключение к экрану ПК...';
+
+    if (window.DeskLinkAndroid && typeof window.DeskLinkAndroid.setGameMode === 'function') {
+      try { window.DeskLinkAndroid.setGameMode(true); } catch {}
+    } else {
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => {});
+      }
+    }
+
+    haptic(14);
+    if (state.screenWs && state.screenWs.readyState === WebSocket.OPEN) {
+      sendScreenCfg();
+      if (state.lastFrameUrl) {
+        $('game-screen-img').src = state.lastFrameUrl;
+        $('game-status-banner').classList.add('hidden');
+      }
+    } else {
+      startScreenWs();
+    }
+
+    document.querySelectorAll('#game-quality-row button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.gq === state.screenPreset);
+    });
+  }
+
+  function exitGameMode() {
+    if (!state.gameMode) return;
+    setGameEditMode(false);
+    releaseAllGameInputs();
+    state.gameMode = false;
+    state.screenPreset = state.prevPresetBeforeGame || 'balanced';
+    $('preset-select').value = state.screenPreset;
+    $('game-kb-bar').classList.add('hidden');
+    $('game-menu-sheet').classList.add('hidden');
+    $('game-overlay').classList.add('hidden');
+
+    if (window.DeskLinkAndroid && typeof window.DeskLinkAndroid.setGameMode === 'function') {
+      try { window.DeskLinkAndroid.setGameMode(false); } catch {}
+    } else {
+      if (screen.orientation && screen.orientation.unlock) {
+        try { screen.orientation.unlock(); } catch {}
+      }
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    if (state.activeTab === 'screen') {
+      if (state.lastFrameUrl) screenImg.src = state.lastFrameUrl;
+      sendScreenCfg();
+    } else {
+      stopScreenWs();
+    }
+    haptic(10);
+  }
+
+  window.DeskLinkExitGameMode = exitGameMode;
+
+  $('btn-top-game').addEventListener('click', enterGameMode);
+  $('btn-screen-game').addEventListener('click', enterGameMode);
+  $('btn-game-exit-quick').addEventListener('click', exitGameMode);
+  $('btn-game-exit').addEventListener('click', exitGameMode);
+
+  $('btn-game-menu').addEventListener('click', () => {
+    $('game-menu-sheet').classList.remove('hidden');
+    haptic(8);
+  });
+  $('btn-game-menu-close').addEventListener('click', () => $('game-menu-sheet').classList.add('hidden'));
+  $('game-menu-sheet').addEventListener('click', (e) => {
+    if (e.target === $('game-menu-sheet')) $('game-menu-sheet').classList.add('hidden');
+  });
+
+  $('game-preset-row').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    releaseAllGameInputs();
+    applyGamePreset(btn.dataset.gpreset);
+    haptic(8);
+  });
+
+  $('game-touchmode-row').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    applyGameTouchMode(btn.dataset.gtouch);
+    haptic(8);
+  });
+
+  $('game-quality-row').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    state.screenPreset = btn.dataset.gq;
+    $('preset-select').value = state.screenPreset;
+    document.querySelectorAll('#game-quality-row button').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    sendScreenCfg();
+    haptic(8);
+  });
+
+  $('game-fit-row').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    applyGameFit(btn.dataset.gfit);
+    haptic(8);
+  });
+
+  $('chk-game-autosprint').addEventListener('change', (e) => {
+    gameState.autoSprint = e.target.checked;
+    localStorage.setItem('dl_game_autosprint', gameState.autoSprint ? '1' : '0');
+  });
+  $('rng-game-opacity').addEventListener('input', (e) => applyGameOpacity(e.target.value));
+  $('rng-game-look').addEventListener('input', (e) => applyGameLookSens(e.target.value));
+
+  $('btn-game-edit-layout').addEventListener('click', () => {
+    $('game-menu-sheet').classList.add('hidden');
+    setGameEditMode(true);
+  });
+  $('btn-game-layout-done').addEventListener('click', () => {
+    saveGameLayout();
+    setGameEditMode(false);
+    toast('Раскладка сохранена');
+  });
+  $('btn-game-layout-reset').addEventListener('click', () => {
+    resetGameLayout();
+    haptic(10);
+  });
+
+  $('btn-game-toggle-hud').addEventListener('click', () => {
+    gameState.hudHidden = !gameState.hudHidden;
+    $('game-controls').classList.toggle('hud-hidden', gameState.hudHidden);
+    $('btn-game-toggle-hud').textContent = gameState.hudHidden ? 'Показать кнопки' : 'Скрыть кнопки';
+    $('game-menu-sheet').classList.add('hidden');
+  });
+
+  $('btn-game-kb').addEventListener('click', () => {
+    const bar = $('game-kb-bar');
+    bar.classList.toggle('hidden');
+    if (!bar.classList.contains('hidden')) $('game-kb-input').focus();
+  });
+  $('game-kb-bar').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendTextFromInput($('game-kb-input'));
+    $('game-kb-bar').classList.add('hidden');
+  });
+
+  // Shift lock pill
+  $('btn-game-sprint-lock').addEventListener('click', () => {
+    gameState.sprintLocked = !gameState.sprintLocked;
+    $('btn-game-sprint-lock').classList.toggle('locked', gameState.sprintLocked);
+    setGameKey('lshift', gameState.sprintLocked);
+    haptic(10);
+  });
+
+  // Bind holdable utility keys (Tab, Esc, Ctrl)
+  document.querySelectorAll('#game-util-bar [data-gkey]').forEach((btn) => {
+    const code = btn.dataset.gkey;
+    const activePtrs = new Set();
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try { btn.setPointerCapture(e.pointerId); } catch {}
+      activePtrs.add(e.pointerId);
+      btn.classList.add('pressed');
+      setGameKey(code, true);
+      haptic(8);
+    });
+    const rel = (e) => {
+      if (!activePtrs.delete(e.pointerId)) return;
+      if (activePtrs.size === 0) {
+        btn.classList.remove('pressed');
+        setGameKey(code, false);
+      }
+    };
+    btn.addEventListener('pointerup', rel);
+    btn.addEventListener('pointercancel', rel);
+  });
+
+  // Bind holdable role buttons (ABXY, LT/LB/RT/RB, D-Pad)
+  document.querySelectorAll('#game-controls [data-grole]').forEach((btn) => {
+    const role = btn.dataset.grole;
+    const activePtrs = new Set();
+    let heldBinding = null;
+    btn.addEventListener('pointerdown', (e) => {
+      if (gameState.editingLayout) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try { btn.setPointerCapture(e.pointerId); } catch {}
+      const binding = (GAME_PRESETS[gameState.preset] || GAME_PRESETS.shooter).roles[role];
+      if (!binding) return;
+      heldBinding = binding;
+      activePtrs.add(e.pointerId);
+      btn.classList.add('pressed');
+      if (binding.type === 'mouse') setGameMouse(binding.code, true);
+      else setGameKey(binding.code, true);
+      haptic(8);
+    });
+    const rel = (e) => {
+      if (!activePtrs.delete(e.pointerId)) return;
+      if (activePtrs.size === 0) {
+        btn.classList.remove('pressed');
+        if (heldBinding) {
+          if (heldBinding.type === 'mouse') setGameMouse(heldBinding.code, false);
+          else setGameKey(heldBinding.code, false);
+          heldBinding = null;
+        }
+      }
+    };
+    btn.addEventListener('pointerup', rel);
+    btn.addEventListener('pointercancel', rel);
+  });
+
+  // Virtual analog left stick (8-way WASD / Arrows + auto-sprint ring)
+  const stickBase = $('game-stick-base');
+  const stickKnob = $('game-stick-knob');
+  let stickPtrId = null;
+
+  function updateStickKeys(nx, ny, distRatio) {
+    const preset = GAME_PRESETS[gameState.preset] || GAME_PRESETS.shooter;
+    const next = new Set();
+    if (distRatio >= 0.22) {
+      if (ny < -0.32) next.add(preset.stick.up);
+      if (ny > 0.32) next.add(preset.stick.down);
+      if (nx < -0.32) next.add(preset.stick.left);
+      if (nx > 0.32) next.add(preset.stick.right);
+      if (gameState.autoSprint && distRatio > 0.86) next.add('lshift');
+    }
+
+    stickBase.classList.toggle('sprinting', next.has('lshift'));
+
+    for (const prevKey of Array.from(gameState.stickKeys)) {
+      if (!next.has(prevKey)) {
+        gameState.stickKeys.delete(prevKey);
+        if (!(prevKey === 'lshift' && gameState.sprintLocked)) setGameKey(prevKey, false);
+      }
+    }
+    for (const k of next) {
+      if (!gameState.stickKeys.has(k)) {
+        gameState.stickKeys.add(k);
+        setGameKey(k, true);
+      }
+    }
+  }
+
+  function handleStickMove(clientX, clientY) {
+    const rect = stickBase.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.34;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(dist, maxR);
+    if (dist > 0.001) {
+      dx = (dx / dist) * clamped;
+      dy = (dy / dist) * clamped;
+    }
+    stickKnob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    updateStickKeys(dx / Math.max(1, maxR), dy / Math.max(1, maxR), clamped / Math.max(1, maxR));
+  }
+
+  stickBase.addEventListener('pointerdown', (e) => {
+    if (gameState.editingLayout || stickPtrId !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    stickPtrId = e.pointerId;
+    try { stickBase.setPointerCapture(e.pointerId); } catch {}
+    handleStickMove(e.clientX, e.clientY);
+  });
+  stickBase.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stickPtrId) return;
+    e.preventDefault();
+    handleStickMove(e.clientX, e.clientY);
+  });
+  const endStick = (e) => {
+    if (e.pointerId !== stickPtrId) return;
+    stickPtrId = null;
+    stickKnob.style.transform = 'translate3d(0, 0, 0)';
+    updateStickKeys(0, 0, 0);
+  };
+  stickBase.addEventListener('pointerup', endStick);
+  stickBase.addEventListener('pointercancel', endStick);
+
+  // Hybrid right/background camera look & direct tap surface
+  const lookLayer = $('game-look-layer');
+  const lookPtrs = new Map();
+  let lookPendDx = 0;
+  let lookPendDy = 0;
+  let lookRaf = false;
+
+  function queueLookMove(dx, dy) {
+    lookPendDx += dx;
+    lookPendDy += dy;
+    if (!lookRaf) {
+      lookRaf = true;
+      requestAnimationFrame(() => {
+        lookRaf = false;
+        const ix = Math.round(lookPendDx);
+        const iy = Math.round(lookPendDy);
+        lookPendDx -= ix;
+        lookPendDy -= iy;
+        if (ix !== 0 || iy !== 0) sendCtrl({ t: 'move', dx: ix, dy: iy });
+      });
+    }
+  }
+
+  function gameClientToNormalized(clientX, clientY) {
+    const img = $('game-screen-img');
+    const vr = $('game-screen-wrap').getBoundingClientRect();
+    const vw = vr.width;
+    const vh = vr.height;
+    const natRatio = state.screenNaturalW / Math.max(1, state.screenNaturalH);
+    const boxRatio = vw / Math.max(1, vh);
+    let drawW, drawH, offX, offY;
+    if (gameState.fit === 'cover') {
+      if (natRatio > boxRatio) {
+        drawH = vh; drawW = vh * natRatio; offX = (vw - drawW) / 2; offY = 0;
+      } else {
+        drawW = vw; drawH = vw / natRatio; offX = 0; offY = (vh - drawH) / 2;
+      }
+    } else if (natRatio > boxRatio) {
+      drawW = vw; drawH = vw / natRatio; offX = 0; offY = (vh - drawH) / 2;
+    } else {
+      drawH = vh; drawW = vh * natRatio; offX = (vw - drawW) / 2; offY = 0;
+    }
+    const nx = (clientX - vr.left - offX) / Math.max(1, drawW);
+    const ny = (clientY - vr.top - offY) / Math.max(1, drawH);
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+    return { x: nx, y: ny };
+  }
+
+  lookLayer.addEventListener('pointerdown', (e) => {
+    if (gameState.editingLayout) return;
+    e.preventDefault();
+    try { lookLayer.setPointerCapture(e.pointerId); } catch {}
+    lookPtrs.set(e.pointerId, {
+      sx: e.clientX, sy: e.clientY,
+      lx: e.clientX, ly: e.clientY,
+      t0: Date.now(), moved: false
+    });
+  });
+  lookLayer.addEventListener('pointermove', (e) => {
+    const info = lookPtrs.get(e.pointerId);
+    if (!info) return;
+    e.preventDefault();
+    const dx = e.clientX - info.lx;
+    const dy = e.clientY - info.ly;
+    info.lx = e.clientX;
+    info.ly = e.clientY;
+    if (!info.moved && Math.hypot(e.clientX - info.sx, e.clientY - info.sy) > 8) info.moved = true;
+    if (gameState.touchMode === 'look') {
+      queueLookMove(dx * gameState.lookSens * 1.45, dy * gameState.lookSens * 1.45);
+    }
+  });
+  const endLook = (e) => {
+    const info = lookPtrs.get(e.pointerId);
+    if (!info) return;
+    lookPtrs.delete(e.pointerId);
+    const elapsed = Date.now() - info.t0;
+    if (!info.moved && elapsed < 240) {
+      if (gameState.touchMode === 'tap') {
+        const pt = gameClientToNormalized(info.sx, info.sy);
+        if (pt && state.screenWs && state.screenWs.readyState === WebSocket.OPEN) {
+          state.screenWs.send(JSON.stringify({ t: 'tap', x: pt.x, y: pt.y, action: 'click' }));
+          haptic(8);
+        }
+      } else {
+        sendCtrl({ t: 'click', b: 'left' });
+        haptic(6);
+      }
+    }
+  };
+  lookLayer.addEventListener('pointerup', endLook);
+  lookLayer.addEventListener('pointercancel', endLook);
+
+  // Drag-to-reposition clusters when Edit Layout is active
+  document.querySelectorAll('#game-controls .game-cluster').forEach((cluster) => {
+    let dragPtr = null;
+    let sx = 0, sy = 0, bx = 0, by = 0;
+    cluster.addEventListener('pointerdown', (e) => {
+      if (!gameState.editingLayout) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragPtr = e.pointerId;
+      try { cluster.setPointerCapture(e.pointerId); } catch {}
+      sx = e.clientX; sy = e.clientY;
+      bx = Number(cluster.dataset.tx) || 0;
+      by = Number(cluster.dataset.ty) || 0;
+    });
+    cluster.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== dragPtr) return;
+      e.preventDefault();
+      const nx = Math.round(bx + (e.clientX - sx));
+      const ny = Math.round(by + (e.clientY - sy));
+      cluster.dataset.tx = String(nx);
+      cluster.dataset.ty = String(ny);
+      cluster.style.setProperty('--tx', `${nx}px`);
+      cluster.style.setProperty('--ty', `${ny}px`);
+    });
+    const stopDrag = (e) => {
+      if (e.pointerId !== dragPtr) return;
+      dragPtr = null;
+    };
+    cluster.addEventListener('pointerup', stopDrag);
+    cluster.addEventListener('pointercancel', stopDrag);
+  });
 
   async function init() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
