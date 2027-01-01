@@ -92,7 +92,7 @@ public final class RemoteActivity extends Activity {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
-        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.5.0");
+        ws.setUserAgentString(ws.getUserAgentString() + " DeskLinkApp/1.5.1");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -199,7 +199,7 @@ public final class RemoteActivity extends Activity {
         if (!splashMinDone) return;
         if (!pageFinishedOnce && !pageFailed) return;
         splashDismissed = true;
-        runOnUiThread(() -> StartupAnimator.dismiss(splashOverlay, null));
+        runOnUiThread(() -> StartupAnimator.dismiss(splashOverlay, pageFailed ? null : webView, null));
     }
 
     private void reloadTarget() {

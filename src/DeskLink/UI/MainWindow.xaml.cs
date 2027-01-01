@@ -97,6 +97,9 @@ public partial class MainWindow : Window
     {
         SyncExternalState();
         IntroOverlay.Visibility = Visibility.Collapsed;
+        MainShellGrid.Opacity = 1;
+        MainShellScale.ScaleX = 1;
+        MainShellScale.ScaleY = 1;
         if (!IsVisible)
         {
             Opacity = 0;
@@ -188,53 +191,117 @@ public partial class MainWindow : Window
         IntroOverlayScale.ScaleX = 1;
         IntroOverlayScale.ScaleY = 1;
 
+        MainShellGrid.Opacity = 0;
+        MainShellScale.ScaleX = 0.94;
+        MainShellScale.ScaleY = 0.94;
+
         var cubicOut = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var popOut = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.55 };
+        var cubicInOut = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var popOut = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.5 };
 
-        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = cubicOut });
+        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)) { EasingFunction = cubicOut });
 
-        IntroLogoTile.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = cubicOut });
-        var logoScale = new DoubleAnimation(0.62, 1.0, TimeSpan.FromMilliseconds(380)) { EasingFunction = popOut };
+        // Beat 1 (0-420ms): Horizontal neon light beam sweep
+        IntroBeamShift.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(-820, 820, TimeSpan.FromMilliseconds(420)) { EasingFunction = cubicInOut });
+        var beamOpacity = new DoubleAnimationUsingKeyFrames();
+        beamOpacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        beamOpacity.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))));
+        beamOpacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(420))));
+        IntroBeamGroup.BeginAnimation(OpacityProperty, beamOpacity);
+
+        // Beat 2 (190-880ms): Core flash + dual blue/mint shockwaves + emblem pop
+        var flashScale = new DoubleAnimation(0.2, 2.15, TimeSpan.FromMilliseconds(520))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(190),
+            EasingFunction = cubicOut
+        };
+        IntroFlashScale.BeginAnimation(ScaleTransform.ScaleXProperty, flashScale);
+        IntroFlashScale.BeginAnimation(ScaleTransform.ScaleYProperty, flashScale);
+        var flashOpacity = new DoubleAnimationUsingKeyFrames { BeginTime = TimeSpan.FromMilliseconds(190) };
+        flashOpacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        flashOpacity.KeyFrames.Add(new LinearDoubleKeyFrame(0.92, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(90))));
+        flashOpacity.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(520))));
+        IntroFlash.BeginAnimation(OpacityProperty, flashOpacity);
+
+        var waveBlueScale = new DoubleAnimation(0.48, 2.45, TimeSpan.FromMilliseconds(680))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(200),
+            EasingFunction = cubicOut
+        };
+        IntroWaveBlueScale.BeginAnimation(ScaleTransform.ScaleXProperty, waveBlueScale);
+        IntroWaveBlueScale.BeginAnimation(ScaleTransform.ScaleYProperty, waveBlueScale);
+        IntroWaveBlue.BeginAnimation(OpacityProperty, new DoubleAnimation(0.88, 0, TimeSpan.FromMilliseconds(680))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(200),
+            EasingFunction = cubicOut
+        });
+
+        var waveMintScale = new DoubleAnimation(0.48, 2.15, TimeSpan.FromMilliseconds(640))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(295),
+            EasingFunction = cubicOut
+        };
+        IntroWaveMintScale.BeginAnimation(ScaleTransform.ScaleXProperty, waveMintScale);
+        IntroWaveMintScale.BeginAnimation(ScaleTransform.ScaleYProperty, waveMintScale);
+        IntroWaveMint.BeginAnimation(OpacityProperty, new DoubleAnimation(0.82, 0, TimeSpan.FromMilliseconds(640))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(295),
+            EasingFunction = cubicOut
+        });
+
+        IntroLogoTile.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(210),
+            EasingFunction = cubicOut
+        });
+        var logoScale = new DoubleAnimation(0.5, 1.0, TimeSpan.FromMilliseconds(420))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(210),
+            EasingFunction = popOut
+        };
         IntroLogoScale.BeginAnimation(ScaleTransform.ScaleXProperty, logoScale);
         IntroLogoScale.BeginAnimation(ScaleTransform.ScaleYProperty, logoScale);
 
-        IntroPulseRing.BeginAnimation(OpacityProperty, new DoubleAnimation(0.75, 0, TimeSpan.FromMilliseconds(680)) { EasingFunction = cubicOut });
-        var ringScale = new DoubleAnimation(0.72, 1.65, TimeSpan.FromMilliseconds(680)) { EasingFunction = cubicOut };
-        IntroRingScale.BeginAnimation(ScaleTransform.ScaleXProperty, ringScale);
-        IntroRingScale.BeginAnimation(ScaleTransform.ScaleYProperty, ringScale);
-
-        IntroTextWrap.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(300))
+        // Beat 3 (330-780ms): Brand title + center-expanding neon divider
+        IntroTextWrap.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(320))
         {
-            BeginTime = TimeSpan.FromMilliseconds(110),
+            BeginTime = TimeSpan.FromMilliseconds(330),
             EasingFunction = cubicOut
         });
-        IntroTextShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16, 0, TimeSpan.FromMilliseconds(300))
+        IntroTextShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(320))
         {
-            BeginTime = TimeSpan.FromMilliseconds(110),
+            BeginTime = TimeSpan.FromMilliseconds(330),
             EasingFunction = cubicOut
         });
-
-        IntroBarScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
+        IntroDividerScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(380))
         {
-            BeginTime = TimeSpan.FromMilliseconds(180),
+            BeginTime = TimeSpan.FromMilliseconds(380),
             EasingFunction = cubicOut
         });
 
-        var dismissTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(760) };
+        // Beat 4 (900-1220ms): Console zoom into the dashboard
+        var dismissTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
         dismissTimer.Tick += (_, _) =>
         {
             dismissTimer.Stop();
-            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = cubicOut };
+
+            var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(300)) { EasingFunction = cubicInOut };
             fadeOut.Completed += (_, _) => IntroOverlay.Visibility = Visibility.Collapsed;
             IntroOverlay.BeginAnimation(OpacityProperty, fadeOut);
 
-            var scaleOut = new DoubleAnimation(1.0, 1.04, TimeSpan.FromMilliseconds(260)) { EasingFunction = cubicOut };
-            IntroOverlayScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleOut);
-            IntroOverlayScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleOut);
+            var overlayZoom = new DoubleAnimation(1.0, 1.24, TimeSpan.FromMilliseconds(300)) { EasingFunction = cubicInOut };
+            IntroOverlayScale.BeginAnimation(ScaleTransform.ScaleXProperty, overlayZoom);
+            IntroOverlayScale.BeginAnimation(ScaleTransform.ScaleYProperty, overlayZoom);
 
-            StaggerCardIn(CardQr, CardQrShift, 0);
-            StaggerCardIn(CardTunnel, CardTunnelShift, 65);
-            StaggerCardIn(CardPin, CardPinShift, 130);
+            MainShellGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(340)) { EasingFunction = cubicOut });
+            var shellZoom = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(340)) { EasingFunction = cubicOut };
+            MainShellScale.BeginAnimation(ScaleTransform.ScaleXProperty, shellZoom);
+            MainShellScale.BeginAnimation(ScaleTransform.ScaleYProperty, shellZoom);
+
+            StaggerCardIn(CardQr, CardQrShift, 40);
+            StaggerCardIn(CardTunnel, CardTunnelShift, 95);
+            StaggerCardIn(CardPin, CardPinShift, 150);
         };
         dismissTimer.Start();
     }

@@ -5,6 +5,7 @@
     android:background="#070A10">
 
 <ScrollView
+    android:id="@+id/connect_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#070A10"
@@ -62,7 +63,7 @@
                 android:background="@drawable/bg_btn_secondary"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="v1.5.0"
+                android:text="v1.5.1"
                 android:textAllCaps="false"
                 android:textColor="#8C9BB5"
                 android:textSize="12sp" />

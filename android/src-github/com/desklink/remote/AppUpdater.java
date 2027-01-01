@@ -28,7 +28,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class AppUpdater {
-    public static final String CURRENT_VERSION = "1.5.0";
+    public static final String CURRENT_VERSION = "1.5.1";
     public static final boolean SELF_UPDATE_ENABLED = true;
     public static final String LATEST_RELEASE_API = "https://api.github.com/repos/Deks61/desklink/releases/latest";
 

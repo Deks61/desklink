@@ -113,14 +113,17 @@ public final class ConnectActivity extends Activity {
         dotPulse.setRepeatCount(ValueAnimator.INFINITE);
 
         View splashRoot = findViewById(R.id.startup_splash);
+        View connectScroll = findViewById(R.id.connect_scroll);
         if (!skipAuto && splashRoot != null) {
+            if (connectScroll != null) connectScroll.setAlpha(0f);
             StartupAnimator.play(splashRoot, () -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    StartupAnimator.dismiss(splashRoot, this::animateCardsIn);
+                    StartupAnimator.dismiss(splashRoot, connectScroll, this::animateCardsIn);
                 }
             });
         } else {
             if (splashRoot != null) splashRoot.setVisibility(View.GONE);
+            if (connectScroll != null) connectScroll.setAlpha(1f);
             animateCardsIn();
         }
 

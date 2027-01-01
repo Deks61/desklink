@@ -13,7 +13,7 @@
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <AssemblyName>DeskLink</AssemblyName>
     <RootNamespace>DeskLink</RootNamespace>
-    <Version>1.5.0</Version>
+    <Version>1.5.1</Version>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
